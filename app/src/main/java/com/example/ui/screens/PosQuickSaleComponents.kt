@@ -34,10 +34,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.Product
 import com.example.localization.LocalAppStrings
@@ -67,7 +69,7 @@ fun QuickSaleGridTile(
         color = MaterialTheme.colorScheme.surface,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 96.dp)
+            .heightIn(min = 78.dp)
             .drawWithCache {
                 val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
                 val stroke = Stroke(
@@ -86,21 +88,27 @@ fun QuickSaleGridTile(
             .testTag("pos_quick_sale_tile")
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = strings.quickSale,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = InkPrimary,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = strings.typePrice,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = InkSecondary,
-                    maxLines = 2
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -133,75 +141,82 @@ fun PosProductGridCard(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
-        border = BorderStroke(if (inCartQty > 0) 1.5.dp else 1.dp, borderColor),
+        border = BorderStroke(if (inCartQty > 0) 1.6.dp else 1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 96.dp)
+            .heightIn(min = 78.dp)
             .testTag("pos_grid_product_${product.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = product.name,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = InkPrimary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (inCartQty > 0) {
                     Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "×${formatQty(inCartQty)}",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = BrandTeal,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = BrandTeal
+                    ) {
+                        Text(
+                            text = "×${formatQty(inCartQty)}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Text(
-                    text = priceText,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = BrandTeal,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stockText,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (product.stockQty <= 0) FontWeight.SemiBold else FontWeight.Normal,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = stockColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+            Text(
+                text = priceText,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 19.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = BrandTeal,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = stockText,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = if (product.stockQty <= 0) FontWeight.Bold else FontWeight.Medium,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = stockColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

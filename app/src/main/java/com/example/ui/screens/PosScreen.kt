@@ -334,13 +334,13 @@ fun PosScreen(
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.background),
                         contentPadding = PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 12.dp,
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 10.dp,
                             bottom = 104.dp
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item(key = "quick_sale_tile", contentType = "quick_sale") {
                             QuickSaleGridTile(onClick = { showQuickSaleDialog = true })

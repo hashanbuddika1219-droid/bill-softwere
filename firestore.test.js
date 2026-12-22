@@ -328,3 +328,78 @@ test("Rejects @DocumentId field leak and future timestamps", async () => {
     ownerDb.collection("shops").doc(SHOP_ID).collection("products").doc("prod_future").set(futureTs)
   );
 });
+
+test("Allows bill counter increment, USB printer type, and PARTIAL_RETURN status", async () => {
+  await seedShop(SHOP_ID, OWNER_UID, [OWNER_UID, STAFF_UID]);
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const ts = nowPast(3000);
+
+  // Staff member can increment lastBillNumber during POS checkout
+  await assertSucceeds(
+    staffDb.collection("shops").doc(SHOP_ID).update({
+      lastBillNumber: 1,
+      updatedAt: nowPast(1000),
+    })
+  );
+  // Staff member cannot modify shop name alongside lastBillNumber
+  await assertFails(
+    staffDb.collection("shops").doc(SHOP_ID).update({
+      lastBillNumber: 2,
+      name: "Hacked Name",
+      updatedAt: nowPast(500),
+    })
+  );
+  // Outsider cannot increment lastBillNumber
+  await assertFails(
+    outsiderDb.collection("shops").doc(SHOP_ID).update({
+      lastBillNumber: 3,
+      updatedAt: nowPast(500),
+    })
+  );
+  // Owner can configure USB thermal printer
+  await assertSucceeds(
+    ownerDb.collection("shops").doc(SHOP_ID).update({
+      printerType: "USB",
+      updatedAt: nowPast(500),
+    })
+  );
+  // Invoice supports PARTIAL_RETURN before terminal RETURNED state
+  const invRef = ownerDb.collection("shops").doc(SHOP_ID).collection("invoices").doc("inv_partial");
+  await assertSucceeds(
+    invRef.set({
+      shopId: SHOP_ID,
+      ownerId: OWNER_UID,
+      memberUids: [OWNER_UID, STAFF_UID],
+      invoiceNumber: "INV-0002",
+      status: "COMPLETED",
+      cashierName: "Alice",
+      items: [{ productId: "prod_1", name: "Sugar", qty: 2, unitPrice: 200, discount: 0, total: 400 }],
+      subtotal: 400,
+      itemDiscountTotal: 0,
+      billDiscount: 0,
+      taxAmount: 0,
+      grandTotal: 400,
+      totalCost: 300,
+      profit: 100,
+      paymentMethod: "CASH",
+      cashPaid: 400,
+      cardPaid: 0,
+      bankPaid: 0,
+      paidAmount: 400,
+      creditAmount: 0,
+      changeAmount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    invRef.update({
+      status: "PARTIAL_RETURN",
+      notes: "Partial return: Sugar ×1",
+      updatedAt: nowPast(400),
+    })
+  );
+});
+

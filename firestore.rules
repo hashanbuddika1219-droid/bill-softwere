@@ -84,10 +84,11 @@ service cloud.firestore {
         isOptString(data, 'receiptFooter', 300) &&
         data.paperWidthMm in [58, 80] &&
         data.autoPrint is bool &&
-        data.printerType in ['NONE', 'BLUETOOTH', 'WIFI'] &&
+        data.printerType in ['NONE', 'BLUETOOTH', 'WIFI', 'USB'] &&
         isOptString(data, 'printerName', 120) &&
         isOptString(data, 'printerAddress', 120) &&
         data.printerPort is int && data.printerPort >= 1 && data.printerPort <= 65535 &&
+        isOptNumber(data, 'lastBillNumber', 0, 100000000) &&
         data.subscriptionStatus in ['TRIAL', 'ACTIVE', 'EXPIRED', 'SUSPENDED'] &&
         data.subscriptionPlan in ['STARTER', 'PRO', 'ENTERPRISE'] &&
         (!( 'trialEndsAt' in data ) || data.trialEndsAt is timestamp) &&
@@ -141,7 +142,7 @@ service cloud.firestore {
     function isValidInvoice(data, shopId) {
       return isValidSubBase(data, shopId) &&
         data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 60 &&
-        data.status in ['COMPLETED', 'PARTIAL', 'CREDIT', 'RETURNED', 'CANCELLED'] &&
+        data.status in ['COMPLETED', 'PARTIAL', 'CREDIT', 'PARTIAL_RETURN', 'RETURNED', 'CANCELLED'] &&
         isOptString(data, 'customerId', 128) &&
         isOptString(data, 'customerName', 160) &&
         data.cashierName is string && data.cashierName.size() <= 120 &&
@@ -343,13 +344,19 @@ service cloud.firestore {
         request.auth.uid in incoming().memberUids &&
         (incoming().subscriptionStatus == 'TRIAL' || isSuperAdmin()) &&
         incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'businessType', 'currency', 'taxRate', 'paperWidthMm', 'autoPrint', 'printerType', 'printerPort', 'subscriptionStatus', 'subscriptionPlan', 'staffCount', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'businessType', 'address', 'phone', 'currency', 'taxRate', 'receiptHeader', 'receiptFooter', 'paperWidthMm', 'autoPrint', 'printerType', 'printerName', 'printerAddress', 'printerPort', 'subscriptionStatus', 'subscriptionPlan', 'trialEndsAt', 'staffCount', 'createdAt', 'updatedAt']);
+        incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'businessType', 'address', 'phone', 'currency', 'taxRate', 'receiptHeader', 'receiptFooter', 'paperWidthMm', 'autoPrint', 'printerType', 'printerName', 'printerAddress', 'printerPort', 'lastBillNumber', 'subscriptionStatus', 'subscriptionPlan', 'trialEndsAt', 'staffCount', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() && isValidId(shopId) && isValidShop(incoming()) && (
         (isSuperAdmin() &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'subscriptionPlan', 'trialEndsAt', 'updatedAt'])) ||
+        (request.auth.uid in existing().memberUids &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastBillNumber', 'updatedAt']) &&
+          incoming().lastBillNumber is int &&
+          (!('lastBillNumber' in existing()) || incoming().lastBillNumber >= existing().lastBillNumber)) ||
         (existing().ownerId == request.auth.uid &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
@@ -357,7 +364,7 @@ service cloud.firestore {
             'name', 'businessType', 'address', 'phone', 'currency', 'taxRate',
             'receiptHeader', 'receiptFooter', 'paperWidthMm', 'autoPrint',
             'printerType', 'printerName', 'printerAddress', 'printerPort',
-            'memberUids', 'staffCount', 'updatedAt'
+            'lastBillNumber', 'memberUids', 'staffCount', 'updatedAt'
           ]))
       );
 
