@@ -400,8 +400,9 @@ class SmartShopViewModel(
         discountAmount: Double,
         unitPriceOverride: Double? = null
     ) {
-        val safeQty = qtyToAdd.coerceAtLeast(0.01)
-        val safeDisc = discountAmount.coerceAtLeast(0.0)
+        val safeQty = com.example.ui.components.UnitUtils.roundQty(qtyToAdd.coerceAtLeast(0.001))
+        val safeDisc = com.example.ui.components.UnitUtils.roundMoney(discountAmount.coerceAtLeast(0.0))
+        val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(product.unit)
         _cart.updateValue { current ->
             val defaultPrice = if (current.useWholesalePrice && product.wholesalePrice > 0.0) {
                 product.wholesalePrice
@@ -413,13 +414,14 @@ class SmartShopViewModel(
             val updated = if (existingIdx >= 0) {
                 current.items.mapIndexed { idx, line ->
                     if (idx == existingIdx) {
-                        val newQty = line.qty + safeQty
-                        val newDisc = line.discount + safeDisc
+                        val newQty = com.example.ui.components.UnitUtils.roundQty(line.qty + safeQty)
+                        val newDisc = com.example.ui.components.UnitUtils.roundMoney(line.discount + safeDisc)
                         line.copy(
+                            unit = cleanUnit,
                             qty = newQty,
                             unitPrice = finalPrice,
                             discount = newDisc,
-                            total = (newQty * finalPrice - newDisc).coerceAtLeast(0.0)
+                            total = com.example.ui.components.UnitUtils.roundMoney((newQty * finalPrice - newDisc).coerceAtLeast(0.0))
                         )
                     } else line
                 }
@@ -428,37 +430,41 @@ class SmartShopViewModel(
                     productId = product.id,
                     name = product.name,
                     barcode = product.barcode,
-                    unit = product.unit,
+                    unit = cleanUnit,
                     qty = safeQty,
                     purchasePrice = product.purchasePrice,
                     unitPrice = finalPrice,
                     discount = safeDisc,
-                    total = (safeQty * finalPrice - safeDisc).coerceAtLeast(0.0)
+                    total = com.example.ui.components.UnitUtils.roundMoney((safeQty * finalPrice - safeDisc).coerceAtLeast(0.0))
                 )
             }
             current.copy(items = updated)
         }
-        _messages.tryEmit("Added: ${product.name} ×${"%.2f".format(safeQty).trimEnd('0').trimEnd('.')}")
+        val qtyStr = com.example.ui.components.UnitUtils.formatQtyClean(safeQty)
+        _messages.tryEmit("Added: ${product.name} • $qtyStr $cleanUnit")
     }
 
     fun addProductToCart(product: Product) {
         addProductToCartWithOptions(product, qtyToAdd = 1.0, discountAmount = 0.0)
     }
 
-    fun addManualCartItem(name: String, unitPrice: Double, qty: Double) {
-        if (name.isBlank() || qty <= 0.0) return
+    fun addManualCartItem(name: String, unitPrice: Double, qty: Double, unit: String = "pcs") {
+        val safeQty = com.example.ui.components.UnitUtils.roundQty(qty)
+        if (name.isBlank() || safeQty <= 0.0) return
+        val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(unit)
+        val safePrice = unitPrice.coerceAtLeast(0.0)
         _cart.updateValue { current ->
             current.copy(
                 items = current.items + BillLineItem(
                     productId = "",
                     name = name.trim(),
                     barcode = "",
-                    unit = "pcs",
-                    qty = qty,
+                    unit = cleanUnit,
+                    qty = safeQty,
                     purchasePrice = 0.0,
-                    unitPrice = unitPrice.coerceAtLeast(0.0),
+                    unitPrice = safePrice,
                     discount = 0.0,
-                    total = (qty * unitPrice).coerceAtLeast(0.0)
+                    total = com.example.ui.components.UnitUtils.roundMoney((safeQty * safePrice).coerceAtLeast(0.0))
                 )
             )
         }
@@ -482,13 +488,18 @@ class SmartShopViewModel(
     }
 
     fun updateCartLineQty(index: Int, newQty: Double) {
+        val rounded = com.example.ui.components.UnitUtils.roundQty(newQty)
         _cart.updateValue { current ->
-            val updated = if (newQty <= 0.0) {
+            val updated = if (rounded <= 0.0) {
                 current.items.filterIndexed { i, _ -> i != index }
             } else {
                 current.items.mapIndexed { i, line ->
-                    if (i == index) line.copy(qty = newQty, total = (newQty * line.unitPrice - line.discount).coerceAtLeast(0.0))
-                    else line
+                    if (i == index) {
+                        line.copy(
+                            qty = rounded,
+                            total = com.example.ui.components.UnitUtils.roundMoney((rounded * line.unitPrice - line.discount).coerceAtLeast(0.0))
+                        )
+                    } else line
                 }
             }
             current.copy(items = updated)
@@ -500,9 +511,36 @@ class SmartShopViewModel(
             val updated = current.items.mapIndexed { i, line ->
                 if (i == index) {
                     val safePrice = newPrice.coerceAtLeast(0.0)
-                    val safeDisc = newDiscount.coerceAtLeast(0.0)
-                    line.copy(unitPrice = safePrice, discount = safeDisc, total = (line.qty * safePrice - safeDisc).coerceAtLeast(0.0))
+                    val safeDisc = com.example.ui.components.UnitUtils.roundMoney(newDiscount.coerceAtLeast(0.0))
+                    line.copy(
+                        unitPrice = safePrice,
+                        discount = safeDisc,
+                        total = com.example.ui.components.UnitUtils.roundMoney((line.qty * safePrice - safeDisc).coerceAtLeast(0.0))
+                    )
                 } else line
+            }
+            current.copy(items = updated)
+        }
+    }
+
+    fun updateCartLine(index: Int, newQty: Double, newPrice: Double, newDiscount: Double) {
+        val rounded = com.example.ui.components.UnitUtils.roundQty(newQty)
+        _cart.updateValue { current ->
+            val updated = if (rounded <= 0.0) {
+                current.items.filterIndexed { i, _ -> i != index }
+            } else {
+                current.items.mapIndexed { i, line ->
+                    if (i == index) {
+                        val safePrice = newPrice.coerceAtLeast(0.0)
+                        val safeDisc = com.example.ui.components.UnitUtils.roundMoney(newDiscount.coerceAtLeast(0.0))
+                        line.copy(
+                            qty = rounded,
+                            unitPrice = safePrice,
+                            discount = safeDisc,
+                            total = com.example.ui.components.UnitUtils.roundMoney((rounded * safePrice - safeDisc).coerceAtLeast(0.0))
+                        )
+                    } else line
+                }
             }
             current.copy(items = updated)
         }

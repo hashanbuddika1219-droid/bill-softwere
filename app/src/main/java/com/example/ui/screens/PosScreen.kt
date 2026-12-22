@@ -110,10 +110,12 @@ fun PosScreen(
     cart: CartState,
     permissions: StaffPermissions,
     onAddProduct: (Product) -> Unit,
-    onAddManualItem: (String, Double, Double) -> Unit,
+    onAddProductWithOptions: (Product, Double, Double, Double?) -> Unit = { p, _, _, _ -> onAddProduct(p) },
+    onAddManualItem: (String, Double, Double, String) -> Unit,
     onBarcodeEntered: (String) -> Unit,
     onUpdateLineQty: (Int, Double) -> Unit,
     onUpdateLineDiscountPrice: (Int, Double, Double) -> Unit,
+    onUpdateLine: (Int, Double, Double, Double) -> Unit = { i, _, p, d -> onUpdateLineDiscountPrice(i, p, d) },
     onSetBillDiscount: (Double) -> Unit,
     onSetCustomer: (Customer?) -> Unit,
     onToggleWholesale: () -> Unit,
@@ -140,6 +142,7 @@ fun PosScreen(
     var showHeldDialog by remember { mutableStateOf(false) }
     var editingLineIndex by remember { mutableIntStateOf(-1) }
     var completedInvoice by remember { mutableStateOf<Invoice?>(null) }
+    var pickingProduct by remember { mutableStateOf<Product?>(null) }
 
     val categories = remember(products) {
         listOf("All") + products.map { it.category }.distinct().sorted()
@@ -154,7 +157,7 @@ fun PosScreen(
     }
 
     val grandTotal = cart.grandTotal(shop.taxRate)
-    val itemCount = cart.items.sumOf { it.qty }
+    val lineItemCount = cart.items.size
 
     Box(
         modifier = Modifier
@@ -179,7 +182,11 @@ fun PosScreen(
                                     it.barcode.equals(searchQuery.trim(), true) || it.sku.equals(searchQuery.trim(), true)
                                 }
                                 if (exact != null) {
-                                    onAddProduct(exact)
+                                    if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(exact.unit) || confirmScanMode) {
+                                        pickingProduct = exact
+                                    } else {
+                                        onAddProduct(exact)
+                                    }
                                     searchQuery = ""
                                 } else if (searchQuery.trim().all { it.isDigit() } && searchQuery.trim().length >= 6) {
                                     onBarcodeEntered(searchQuery.trim())
@@ -284,7 +291,13 @@ fun PosScreen(
                             else -> InkSecondary
                         }
                         Surface(
-                            onClick = { onAddProduct(product) },
+                            onClick = {
+                                if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(product.unit)) {
+                                    pickingProduct = product
+                                } else {
+                                    onAddProduct(product)
+                                }
+                            },
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -298,6 +311,8 @@ fun PosScreen(
                                     verticalAlignment = Alignment.Top,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(product.unit)
+                                    val isMeasured = com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(cleanUnit)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = product.name,
@@ -308,7 +323,7 @@ fun PosScreen(
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = formatMoney(activePrice, cur),
+                                            text = "${formatMoney(activePrice, cur)} / $cleanUnit",
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontFeatureSettings = "tnum",
                                                 fontWeight = FontWeight.Bold
@@ -330,7 +345,7 @@ fun PosScreen(
                                                 }
                                                 if (inCartQty > 0) {
                                                     StatusPill(
-                                                        text = "In bill ×${formatQty(inCartQty)}",
+                                                        text = "In bill • ${formatQty(inCartQty)} $cleanUnit",
                                                         textColor = BrandTeal,
                                                         backgroundColor = BrandTealContainer
                                                     )
@@ -341,13 +356,13 @@ fun PosScreen(
                                     Spacer(Modifier.width(12.dp))
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = "+ Add",
+                                            text = if (isMeasured) "Select $cleanUnit" else "+ Add",
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                                             color = BrandTeal
                                         )
                                         Spacer(Modifier.height(8.dp))
                                         Text(
-                                            text = "${formatQty(product.stockQty)} ${product.unit}",
+                                            text = "${formatQty(product.stockQty)} $cleanUnit",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                             color = stockColor
                                         )
@@ -388,7 +403,7 @@ fun PosScreen(
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "${strings.cart} • ${formatQty(itemCount)} items",
+                            text = "${strings.cart} • $lineItemCount items",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                         )
@@ -480,6 +495,8 @@ fun PosScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         itemsIndexed(cart.items) { idx, line ->
+                            val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(line.unit)
+                            val lineStep = com.example.ui.components.UnitUtils.defaultStepForUnit(cleanUnit)
                             CleanCard {
                                 Row(
                                     modifier = Modifier
@@ -490,7 +507,7 @@ fun PosScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(line.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            "${formatMoney(line.unitPrice, cur)}${if (line.discount > 0) " • -${formatMoney(line.discount, cur)}" else ""}",
+                                            "${formatMoney(line.unitPrice, cur)}/$cleanUnit${if (line.discount > 0) " • -${formatMoney(line.discount, cur)}" else ""}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = InkSecondary
                                         )
@@ -503,11 +520,14 @@ fun PosScreen(
                                     IconButton(onClick = { editingLineIndex = idx }) {
                                         Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(18.dp))
                                     }
-                                    IconButton(onClick = { onUpdateLineQty(idx, line.qty - 1.0) }) {
+                                    IconButton(onClick = { onUpdateLineQty(idx, line.qty - lineStep) }) {
                                         Icon(Icons.Default.Remove, contentDescription = "Decrease")
                                     }
-                                    Text(formatQty(line.qty), style = MaterialTheme.typography.titleSmall)
-                                    IconButton(onClick = { onUpdateLineQty(idx, line.qty + 1.0) }) {
+                                    Text(
+                                        "${formatQty(line.qty)} $cleanUnit",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                    IconButton(onClick = { onUpdateLineQty(idx, line.qty + lineStep) }) {
                                         Icon(Icons.Default.Add, contentDescription = "Increase")
                                     }
                                 }
@@ -573,7 +593,24 @@ fun PosScreen(
         }
     }
 
-    // Edit Line Price/Discount Dialog (Price override gated by RBAC permission)
+    // Unit-aware Qty/Discount Picker when tapping kg/g/L/ml/m product in POS list
+    pickingProduct?.let { prod ->
+        com.example.ui.components.ScannedProductConfirmDialog(
+            product = prod,
+            currency = cur,
+            useWholesalePrice = cart.useWholesalePrice,
+            canOverridePrice = permissions.canOverridePrice,
+            showScanNext = false,
+            badgeLabel = "Select Qty",
+            onCancel = { pickingProduct = null },
+            onAdd = { qty, disc, priceOverride, _ ->
+                onAddProductWithOptions(prod, qty, disc, priceOverride)
+                pickingProduct = null
+            }
+        )
+    }
+
+    // Edit Line Qty/Price/Discount Dialog (Price override gated by RBAC permission)
     if (editingLineIndex in cart.items.indices) {
         val line = cart.items[editingLineIndex]
         EditCartLineDialog(
@@ -581,8 +618,8 @@ fun PosScreen(
             currency = cur,
             canOverridePrice = permissions.canOverridePrice,
             onDismiss = { editingLineIndex = -1 },
-            onSave = { price, disc ->
-                onUpdateLineDiscountPrice(editingLineIndex, price, disc)
+            onSave = { qty, price, disc ->
+                onUpdateLine(editingLineIndex, qty, price, disc)
                 editingLineIndex = -1
             }
         )
@@ -593,22 +630,63 @@ fun PosScreen(
         var name by remember { mutableStateOf("") }
         var price by remember { mutableStateOf("") }
         var qty by remember { mutableStateOf("1") }
+        var unit by remember { mutableStateOf("pcs") }
+        val quickPresets = remember(unit) { com.example.ui.components.UnitUtils.quickQtyPresetsForUnit(unit) }
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
             properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text("Add Manual Item") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.productName) }, singleLine = true)
-                    OutlinedTextField(value = price, onValueChange = { price = it }, label = { Text("${strings.sellingPrice} ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = qty, onValueChange = { qty = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.productName) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(strings.unit, style = MaterialTheme.typography.labelLarge, color = InkSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(com.example.ui.components.UnitUtils.STANDARD_UNITS) { u ->
+                            CleanPillChip(
+                                label = u,
+                                selected = unit.equals(u, ignoreCase = true),
+                                onClick = { unit = u }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = price,
+                        onValueChange = { price = it },
+                        label = { Text("${strings.sellingPrice} ($cur / $unit)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = qty,
+                        onValueChange = { qty = it },
+                        label = { Text("Qty ($unit)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(quickPresets) { (lbl, value) ->
+                            CleanPillChip(
+                                label = lbl,
+                                selected = kotlin.math.abs((qty.toDoubleOrNull() ?: -1.0) - value) < 0.0005,
+                                onClick = { qty = com.example.ui.components.UnitUtils.formatQtyPlain(value) }
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onAddManualItem(name, price.toDoubleOrNull() ?: 0.0, qty.toDoubleOrNull() ?: 1.0)
-                    showManualDialog = false
-                }, enabled = name.isNotBlank()) { Text(strings.add) }
+                Button(
+                    onClick = {
+                        onAddManualItem(name, price.toDoubleOrNull() ?: 0.0, qty.toDoubleOrNull() ?: 1.0, unit)
+                        showManualDialog = false
+                    },
+                    enabled = name.isNotBlank() && (qty.toDoubleOrNull() ?: 0.0) > 0.0
+                ) { Text(strings.add) }
             },
             dismissButton = { TextButton(onClick = { showManualDialog = false }) { Text(strings.cancel) } }
         )
@@ -757,22 +835,49 @@ private fun EditCartLineDialog(
     currency: String,
     canOverridePrice: Boolean,
     onDismiss: () -> Unit,
-    onSave: (Double, Double) -> Unit
+    onSave: (Double, Double, Double) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(line.unit)
+    val quickPresets = remember(cleanUnit) { com.example.ui.components.UnitUtils.quickQtyPresetsForUnit(cleanUnit) }
+    var qtyStr by remember { mutableStateOf(com.example.ui.components.UnitUtils.formatQtyPlain(line.qty)) }
     var price by remember { mutableStateOf(line.unitPrice.toString()) }
     var discount by remember { mutableStateOf(if (line.discount > 0) line.discount.toString() else "") }
+    val qtyVal = qtyStr.toDoubleOrNull() ?: line.qty
+    val priceVal = price.toDoubleOrNull() ?: line.unitPrice
+    val gross = qtyVal.coerceAtLeast(0.0) * priceVal.coerceAtLeast(0.0)
+
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(line.name) },
+        title = { Text("${line.name} ($cleanUnit)") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = qtyStr,
+                    onValueChange = { qtyStr = it },
+                    label = { Text("Quantity ($cleanUnit)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(quickPresets) { (lbl, value) ->
+                        CleanPillChip(
+                            label = lbl,
+                            selected = kotlin.math.abs(qtyVal - value) < 0.0005,
+                            onClick = { qtyStr = com.example.ui.components.UnitUtils.formatQtyPlain(value) }
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = price,
                     onValueChange = { if (canOverridePrice) price = it },
                     enabled = canOverridePrice,
-                    label = { Text("${strings.overridePrice} ($currency)") },
+                    label = { Text("${strings.overridePrice} ($currency / $cleanUnit)") },
                     supportingText = if (!canOverridePrice) { { Text("Requires Manager/Owner permission") } } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
@@ -786,10 +891,36 @@ private fun EditCartLineDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(5, 10, 15)) { pct ->
+                        val amt = com.example.ui.components.UnitUtils.roundMoney(gross * pct / 100.0)
+                        CleanPillChip(
+                            label = "-$pct%",
+                            selected = amt > 0.0 && kotlin.math.abs((discount.toDoubleOrNull() ?: 0.0) - amt) < 0.05,
+                            onClick = { discount = if (amt % 1.0 == 0.0) amt.toLong().toString() else "%.2f".format(amt) }
+                        )
+                    }
+                    item {
+                        CleanPillChip(
+                            label = "Clear",
+                            selected = (discount.toDoubleOrNull() ?: 0.0) <= 0.0,
+                            onClick = { discount = "" }
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(price.toDoubleOrNull() ?: line.unitPrice, discount.toDoubleOrNull() ?: 0.0) }) {
+            Button(
+                onClick = {
+                    onSave(
+                        qtyStr.toDoubleOrNull() ?: line.qty,
+                        price.toDoubleOrNull() ?: line.unitPrice,
+                        discount.toDoubleOrNull() ?: 0.0
+                    )
+                },
+                enabled = (qtyStr.toDoubleOrNull() ?: 0.0) > 0.0
+            ) {
                 Text(strings.save)
             }
         },

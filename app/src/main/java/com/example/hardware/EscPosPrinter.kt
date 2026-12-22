@@ -174,7 +174,7 @@ object EscPosPrinter {
         lines.add(ReceiptLine("--------------------------------", center = true))
         invoice.parsedItems().forEach { item ->
             lines.add(ReceiptLine(item.name, bold = true))
-            val qtyStr = if (item.qty % 1.0 == 0.0) item.qty.toInt().toString() else "%.2f".format(item.qty)
+            val qtyStr = com.example.ui.components.UnitUtils.formatQtyClean(item.qty)
             val right = "$cur ${"%.2f".format(item.total)}"
             val left = "$qtyStr ${item.unit} x ${"%.2f".format(item.unitPrice)}"
             lines.add(ReceiptLine(left = left, right = right))

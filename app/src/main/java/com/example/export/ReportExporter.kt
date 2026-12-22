@@ -114,7 +114,8 @@ object ReportExporter {
             "--- ITEMS ---" to ""
         )
         invoice.parsedItems().forEach {
-            rows.add("${it.name} (${it.qty} ${it.unit} x ${"%.2f".format(it.unitPrice)})" to "$cur ${"%.2f".format(it.total)}")
+            val qtyStr = com.example.ui.components.UnitUtils.formatQtyClean(it.qty)
+            rows.add("${it.name} ($qtyStr ${it.unit} x ${"%.2f".format(it.unitPrice)})" to "$cur ${"%.2f".format(it.total)}")
         }
         rows.add("--- SUMMARY ---" to "")
         rows.add("Subtotal" to "$cur ${"%.2f".format(invoice.subtotal)}")

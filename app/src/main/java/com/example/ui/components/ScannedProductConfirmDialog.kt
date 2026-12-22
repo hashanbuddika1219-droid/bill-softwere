@@ -67,17 +67,24 @@ fun ScannedProductConfirmDialog(
     useWholesalePrice: Boolean,
     canOverridePrice: Boolean,
     showScanNext: Boolean,
+    badgeLabel: String = "Item Scanned",
     onCancel: () -> Unit,
     onAdd: (qty: Double, discountAmount: Double, unitPriceOverride: Double?, scanNext: Boolean) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val unit = UnitUtils.normalizeUnit(product.unit)
+    val isMeasurable = UnitUtils.isWeightOrVolumeOrLength(unit)
+    val qtyStep = UnitUtils.defaultStepForUnit(unit)
+    val quickPresets = remember(unit) { UnitUtils.quickQtyPresetsForUnit(unit) }
     val initialPrice = if (useWholesalePrice && product.wholesalePrice > 0.0) {
         product.wholesalePrice
     } else {
         product.sellingPrice
     }
 
-    var qtyText by remember(product.id) { mutableStateOf("1") }
+    var qtyText by remember(product.id, unit) { mutableStateOf("1") }
+    var buyByAmountMode by remember(product.id) { mutableStateOf(false) }
+    var targetAmountText by remember(product.id) { mutableStateOf("") }
     var discountText by remember(product.id) { mutableStateOf("") }
     var priceText by remember(product.id, initialPrice) {
         mutableStateOf(
@@ -86,17 +93,21 @@ fun ScannedProductConfirmDialog(
         )
     }
 
-    val qty = qtyText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
     val unitPrice = if (canOverridePrice) (priceText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: initialPrice) else initialPrice
-    val discount = discountText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val qty = UnitUtils.roundQty(qtyText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0)
+    val discount = UnitUtils.roundMoney(discountText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0)
     val gross = qty * unitPrice
-    val lineTotal = (gross - discount).coerceAtLeast(0.0)
+    val lineTotal = UnitUtils.roundMoney((gross - discount).coerceAtLeast(0.0))
     val overStock = qty > product.stockQty
     val outOfStock = product.stockQty <= 0.0
+    val subHint = UnitUtils.subUnitHint(qty, unit)
 
     fun setQty(newVal: Double) {
-        val clamped = newVal.coerceAtLeast(0.01)
-        qtyText = if (clamped % 1.0 == 0.0) clamped.toLong().toString() else "%.2f".format(clamped).trimEnd('0').trimEnd('.')
+        val clamped = UnitUtils.roundQty(newVal.coerceAtLeast(0.001))
+        qtyText = UnitUtils.formatQtyPlain(clamped)
+        if (buyByAmountMode && unitPrice > 0.0) {
+            targetAmountText = "%.0f".format(clamped * unitPrice)
+        }
     }
 
     Dialog(
@@ -123,10 +134,10 @@ fun ScannedProductConfirmDialog(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header with scanned confirmation badge
+                // Header with confirmation badge
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -144,12 +155,17 @@ fun ScannedProductConfirmDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Item Scanned",
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = StatusSuccess
                             )
                         }
                     }
+                    StatusPill(
+                        text = unit.uppercase(),
+                        textColor = BrandTeal,
+                        backgroundColor = BrandTealContainer
+                    )
                     if (useWholesalePrice && product.wholesalePrice > 0.0) {
                         StatusPill(
                             text = "Wholesale",
@@ -178,7 +194,7 @@ fun ScannedProductConfirmDialog(
                             )
                         }
                         StatusPill(
-                            text = "Stock: ${formatQty(product.stockQty)} ${product.unit}",
+                            text = "Stock: ${formatQty(product.stockQty)} $unit",
                             textColor = when {
                                 outOfStock -> StatusDanger
                                 product.stockQty <= product.minStock -> StatusWarning
@@ -214,7 +230,7 @@ fun ScannedProductConfirmDialog(
                                 text = if (outOfStock) {
                                     "Out of stock! Selling will make stock negative."
                                 } else {
-                                    "Qty exceeds available stock (${formatQty(product.stockQty)} ${product.unit})."
+                                    "Qty exceeds available stock (${formatQty(product.stockQty)} $unit)."
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (outOfStock) StatusDanger else StatusWarning
@@ -225,69 +241,140 @@ fun ScannedProductConfirmDialog(
 
                 HorizontalDivider(color = BorderHairline)
 
-                // Quantity Stepper
-                Text(
-                    text = "Quantity (${product.unit})",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = InkSecondary
-                )
+                // Quantity header + optional "By Rs" mode for kg/g/L/ml/m items
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        IconButton(
-                            onClick = { setQty(((qtyText.toDoubleOrNull() ?: 1.0) - 1.0).coerceAtLeast(1.0)) },
-                            modifier = Modifier
-                                .size(52.dp)
-                                .testTag("scan_qty_minus")
-                        ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Decrease quantity")
+                    Column {
+                        Text(
+                            text = "Quantity ($unit)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = InkSecondary
+                        )
+                        if (subHint != null) {
+                            Text(
+                                text = "= $subHint",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = BrandTeal
+                            )
                         }
                     }
-                    OutlinedTextField(
-                        value = qtyText,
-                        onValueChange = { qtyText = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.titleLarge.copy(
-                            textAlign = TextAlign.Center,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("scan_qty_input")
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = BrandTealContainer,
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        IconButton(
-                            onClick = { setQty((qtyText.toDoubleOrNull() ?: 0.0) + 1.0) },
-                            modifier = Modifier
-                                .size(52.dp)
-                                .testTag("scan_qty_plus")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "Increase quantity", tint = BrandTeal)
-                        }
+                    if (isMeasurable && unitPrice > 0.0) {
+                        CleanPillChip(
+                            label = if (buyByAmountMode) "By Qty ($unit)" else "By $currency",
+                            selected = buyByAmountMode,
+                            onClick = { buyByAmountMode = !buyByAmountMode },
+                            modifier = Modifier.testTag("scan_by_amount_toggle")
+                        )
                     }
                 }
-                val quickQtys = listOf(1.0, 2.0, 5.0, 10.0)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(quickQtys) { q ->
-                        val label = q.toInt().toString()
-                        CleanPillChip(
-                            label = "×$label",
-                            selected = kotlin.math.abs(qty - q) < 0.001,
-                            onClick = { setQty(q) }
+
+                if (buyByAmountMode && unitPrice > 0.0) {
+                    OutlinedTextField(
+                        value = targetAmountText,
+                        onValueChange = { txt ->
+                            targetAmountText = txt
+                            val amt = txt.toDoubleOrNull() ?: 0.0
+                            if (amt > 0.0) {
+                                val computed = UnitUtils.roundQty(amt / unitPrice)
+                                qtyText = UnitUtils.formatQtyPlain(computed)
+                            }
+                        },
+                        label = { Text("Enter amount ($currency) — auto calculates $unit") },
+                        placeholder = { Text("e.g. 200") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        supportingText = {
+                            if (qty > 0.0) {
+                                Text("= ${formatQty(qty)} $unit${if (subHint != null) " ($subHint)" else ""}")
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scan_target_amount_input")
+                    )
+                    val amtPresets = listOf(100.0, 200.0, 250.0, 500.0, 1000.0)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(amtPresets) { amt ->
+                            CleanPillChip(
+                                label = "$currency ${amt.toInt()}",
+                                selected = kotlin.math.abs((targetAmountText.toDoubleOrNull() ?: -1.0) - amt) < 0.01,
+                                onClick = {
+                                    targetAmountText = amt.toInt().toString()
+                                    qtyText = UnitUtils.formatQtyPlain(UnitUtils.roundQty(amt / unitPrice))
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    // Quantity Stepper (unit-aware step!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val curVal = qtyText.toDoubleOrNull() ?: qtyStep
+                                    setQty((curVal - qtyStep).coerceAtLeast(qtyStep))
+                                },
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .testTag("scan_qty_minus")
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Decrease quantity")
+                            }
+                        }
+                        OutlinedTextField(
+                            value = qtyText,
+                            onValueChange = { qtyText = it },
+                            singleLine = true,
+                            suffix = { Text(unit, style = MaterialTheme.typography.labelLarge, color = InkSecondary) },
+                            textStyle = MaterialTheme.typography.titleLarge.copy(
+                                textAlign = TextAlign.Center,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("scan_qty_input")
                         )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = BrandTealContainer,
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val curVal = qtyText.toDoubleOrNull() ?: 0.0
+                                    setQty(curVal + qtyStep)
+                                },
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .testTag("scan_qty_plus")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Increase quantity", tint = BrandTeal)
+                            }
+                        }
+                    }
+
+                    // Smart unit-aware quick qty presets
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(quickPresets) { (lbl, value) ->
+                            CleanPillChip(
+                                label = lbl,
+                                selected = kotlin.math.abs(qty - value) < 0.0005,
+                                onClick = { setQty(value) }
+                            )
+                        }
                     }
                 }
 
@@ -296,7 +383,7 @@ fun ScannedProductConfirmDialog(
                     value = priceText,
                     onValueChange = { if (canOverridePrice) priceText = it },
                     enabled = canOverridePrice,
-                    label = { Text("${strings.sellingPrice} ($currency)") },
+                    label = { Text("${strings.sellingPrice} ($currency / $unit)") },
                     supportingText = if (!canOverridePrice) {
                         { Text("Price locked (Manager/Owner only)") }
                     } else null,
@@ -322,7 +409,7 @@ fun ScannedProductConfirmDialog(
                 val pctPresets = listOf(5, 10, 15)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(pctPresets) { pct ->
-                        val presetAmt = (gross * pct) / 100.0
+                        val presetAmt = UnitUtils.roundMoney((gross * pct) / 100.0)
                         val selected = presetAmt > 0.0 && kotlin.math.abs(discount - presetAmt) < 0.05
                         CleanPillChip(
                             label = "-$pct%",
@@ -353,7 +440,7 @@ fun ScannedProductConfirmDialog(
                 ) {
                     Column {
                         Text(
-                            text = "Line Total",
+                            text = "${formatQty(qty)} $unit × ${formatMoney(unitPrice, currency)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = InkSecondary
                         )

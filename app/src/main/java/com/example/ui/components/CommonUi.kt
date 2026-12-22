@@ -34,10 +34,10 @@ import java.util.Date
 import java.util.Locale
 
 private val moneyFmt = DecimalFormat("#,##0.00")
-private val qtyFmt = DecimalFormat("#,##0.##")
+private val qtyFmt = DecimalFormat("#,##0.###")
 
 fun formatMoney(amount: Double, currency: String): String = "$currency ${moneyFmt.format(amount)}"
-fun formatQty(qty: Double): String = qtyFmt.format(qty)
+fun formatQty(qty: Double): String = qtyFmt.format(UnitUtils.roundQty(qty))
 fun formatShortDate(millis: Long?): String =
     if (millis == null || millis <= 0L) "-" else SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
 fun formatDateTime(date: Date?): String =

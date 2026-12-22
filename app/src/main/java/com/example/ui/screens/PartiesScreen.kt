@@ -539,23 +539,39 @@ private fun NewPurchaseDialog(
                         )
                     }
                 }
+                val pUnit = com.example.ui.components.UnitUtils.normalizeUnit(selectedProd.unit)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Cost") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty ($pUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Cost/$pUnit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                     Button(onClick = {
-                        val q = qtyStr.toDoubleOrNull() ?: 0.0
+                        val q = com.example.ui.components.UnitUtils.roundQty(qtyStr.toDoubleOrNull() ?: 0.0)
                         val c = costStr.toDoubleOrNull() ?: 0.0
                         if (q > 0) {
                             lines = lines + BillLineItem(
                                 productId = selectedProd.id, name = selectedProd.name,
-                                barcode = selectedProd.barcode, unit = selectedProd.unit,
-                                qty = q, purchasePrice = c, unitPrice = c, total = q * c
+                                barcode = selectedProd.barcode, unit = pUnit,
+                                qty = q, purchasePrice = c, unitPrice = c,
+                                total = com.example.ui.components.UnitUtils.roundMoney(q * c)
                             )
                         }
                     }) { Text("+") }
                 }
-                lines.forEach { l ->
-                    Text("• ${l.name}: ${formatQty(l.qty)} x ${formatMoney(l.purchasePrice, currency)}", style = MaterialTheme.typography.labelMedium, color = BrandTeal)
+                lines.forEachIndexed { idx, l ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "• ${l.name}: ${formatQty(l.qty)} ${l.unit} x ${formatMoney(l.purchasePrice, currency)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BrandTeal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { lines = lines.filterIndexed { i, _ -> i != idx } }) {
+                            Text("Remove", color = StatusDanger, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
                 HorizontalDivider(color = BorderHairline)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

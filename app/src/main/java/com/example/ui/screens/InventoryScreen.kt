@@ -242,8 +242,9 @@ fun InventoryScreen(
                                         Text("${m.type} • ${m.reason}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
                                         Text("${m.actorName} • ${formatDateTime(m.createdAt?.toDate())}", style = MaterialTheme.typography.labelSmall, color = InkTertiary)
                                     }
+                                    val prodUnit = products.firstOrNull { it.id == m.productId }?.unit?.takeIf { it.isNotBlank() } ?: ""
                                     StatusPill(
-                                        text = "${if (isPos) "+" else ""}${formatQty(m.qtyDelta)}",
+                                        text = "${if (isPos) "+" else ""}${formatQty(m.qtyDelta)}${if (prodUnit.isNotBlank()) " $prodUnit" else ""}",
                                         textColor = if (isPos) StatusSuccess else StatusDanger,
                                         backgroundColor = if (isPos) StatusSuccessBg else StatusDangerBg
                                     )
@@ -393,19 +394,37 @@ fun InventoryScreen(
             title = { Text("${strings.adjustStock}: ${p.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val stepPresets = remember(p.unit) {
+                        if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(p.unit)) {
+                            listOf("-1" to -1.0, "-0.5" to -0.5, "+0.5" to 0.5, "+1" to 1.0, "+5" to 5.0, "+10" to 10.0)
+                        } else {
+                            listOf("-5" to -5.0, "-1" to -1.0, "+1" to 1.0, "+5" to 5.0, "+10" to 10.0, "+50" to 50.0)
+                        }
+                    }
                     Text("Current stock: ${formatQty(p.stockQty)} ${p.unit}", color = InkSecondary)
                     OutlinedTextField(
                         value = deltaStr,
                         onValueChange = { deltaStr = it },
-                        label = { Text("Change qty (use - for decrease)") },
+                        label = { Text("Change qty (${p.unit}, use - for decrease)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(stepPresets) { (lbl, val_) ->
+                            com.example.ui.components.CleanPillChip(
+                                label = lbl,
+                                selected = deltaStr.toDoubleOrNull() == val_,
+                                onClick = { deltaStr = com.example.ui.components.UnitUtils.formatQtyPlain(val_) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
                         label = { Text("Reason") },
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
@@ -558,30 +577,46 @@ private fun ProductEditorDialog(
                         Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode)
                     }
                 }
+                val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(unit)
+                Text(
+                    text = "${strings.unit} *",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = InkSecondary
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(com.example.ui.components.UnitUtils.STANDARD_UNITS) { u ->
+                        com.example.ui.components.CleanPillChip(
+                            label = u,
+                            selected = cleanUnit.equals(u, ignoreCase = true),
+                            onClick = { unit = u },
+                            modifier = Modifier.testTag("unit_chip_$u")
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text(strings.sku) }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text(strings.unit) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Custom ${strings.unit}") }, singleLine = true, modifier = Modifier.weight(1f).testTag("product_unit_input"))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(strings.category) }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text(strings.brand) }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = cost, onValueChange = { cost = it }, label = { Text("${strings.purchasePrice} ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = sell, onValueChange = { sell = it }, label = { Text("${strings.sellingPrice} ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f).testTag("product_sell_input"))
+                    OutlinedTextField(value = cost, onValueChange = { cost = it }, label = { Text("Cost ($currency/$cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = sell, onValueChange = { sell = it }, label = { Text("Price ($currency/$cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f).testTag("product_sell_input"))
                 }
                 if (marginPct != null) {
                     Text(
-                        text = if (sellVal < costVal) "⚠ Selling below cost price (${"%.1f".format(marginPct)}%)" else "Profit margin: ${"%.1f".format(marginPct)}% (${formatMoney(sellVal - costVal, currency)} / $unit)",
+                        text = if (sellVal < costVal) "⚠ Selling below cost price (${"%.1f".format(marginPct)}%)" else "Profit margin: ${"%.1f".format(marginPct)}% (${formatMoney(sellVal - costVal, currency)} / $cleanUnit)",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (sellVal < costVal) StatusDanger else StatusSuccess
                     )
                 }
-                OutlinedTextField(value = wholesale, onValueChange = { wholesale = it }, label = { Text("${strings.wholesalePrice} ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = wholesale, onValueChange = { wholesale = it }, label = { Text("${strings.wholesalePrice} ($currency / $cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = stock, onValueChange = { stock = it }, label = { Text(strings.stockQty) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = minStock, onValueChange = { minStock = it }, label = { Text(strings.minStock) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = maxStock, onValueChange = { maxStock = it }, label = { Text(strings.maxStock) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = stock, onValueChange = { stock = it }, label = { Text("Stock ($cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = minStock, onValueChange = { minStock = it }, label = { Text("Min ($cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = maxStock, onValueChange = { maxStock = it }, label = { Text("Max ($cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = variant, onValueChange = { variant = it }, label = { Text(strings.variant) }, singleLine = true, modifier = Modifier.weight(1f))
@@ -613,7 +648,7 @@ private fun ProductEditorDialog(
                         stock.toDoubleOrNull() ?: 0.0,
                         minStock.toDoubleOrNull() ?: 5.0,
                         maxStock.toDoubleOrNull() ?: 500.0,
-                        unit, variant, batch, expMs, supplierName, imageUri
+                        com.example.ui.components.UnitUtils.normalizeUnit(unit), variant, batch, expMs, supplierName, imageUri
                     )
                 },
                 enabled = name.isNotBlank(),
