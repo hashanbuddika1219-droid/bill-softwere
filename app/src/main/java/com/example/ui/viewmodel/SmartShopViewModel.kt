@@ -30,7 +30,9 @@ import com.example.data.Supplier
 import com.example.data.addExpense
 import com.example.data.closeShift
 import com.example.data.confirmPurchaseAtomic
+import com.example.data.deleteCustomer
 import com.example.data.deleteExpense
+import com.example.data.deleteSupplier
 import com.example.data.observeAuditLogs
 import com.example.data.observeCustomers
 import com.example.data.observeExpenses
@@ -40,8 +42,10 @@ import com.example.data.observeShifts
 import com.example.data.observeStaff
 import com.example.data.observeSuppliers
 import com.example.data.openShift
+import com.example.data.payPurchaseBalance
 import com.example.data.recordCustomerPayment
 import com.example.data.recordSupplierPayment
+import com.example.data.returnPurchaseAtomic
 import com.example.data.saveCustomer
 import com.example.data.saveStaffMember
 import com.example.data.saveSupplier
@@ -782,6 +786,44 @@ class SmartShopViewModel(
             repository.confirmPurchaseAtomic(shop, supplier, items, discount, additionalExpenses, paidAmount, notes, currentUserName)
                 .onSuccess { _messages.tryEmit("Purchase confirmed & stock updated") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Purchase failed") }
+        }
+    }
+
+    fun deleteCustomer(customer: Customer) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.deleteCustomer(shop, customer, currentUserName)
+                .onSuccess { _messages.tryEmit("Deleted customer ${customer.name}") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Only the shop owner can delete customers") }
+        }
+    }
+
+    fun deleteSupplier(supplier: Supplier) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.deleteSupplier(shop, supplier, currentUserName)
+                .onSuccess { _messages.tryEmit("Deleted supplier ${supplier.name}") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Only the shop owner can delete suppliers") }
+        }
+    }
+
+    fun payPurchaseBalance(purchase: Purchase, amount: Double, notes: String) {
+        val shop = activeShop.value ?: return
+        val sup = suppliers.value.firstOrNull { it.id == purchase.supplierId }
+        viewModelScope.launch {
+            repository.payPurchaseBalance(shop, purchase, sup, amount, notes, currentUserName)
+                .onSuccess { _messages.tryEmit("Purchase payment recorded") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Payment failed") }
+        }
+    }
+
+    fun returnPurchase(purchase: Purchase, reason: String) {
+        val shop = activeShop.value ?: return
+        val sup = suppliers.value.firstOrNull { it.id == purchase.supplierId }
+        viewModelScope.launch {
+            repository.returnPurchaseAtomic(shop, purchase, sup, reason, currentUserName)
+                .onSuccess { _messages.tryEmit("Purchase returned & stock reversed") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Return failed") }
         }
     }
 

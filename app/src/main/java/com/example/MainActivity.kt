@@ -374,11 +374,16 @@ private fun AuthenticatedSmartShopApp(
                                     purchases = purchases,
                                     products = products,
                                     ledgerEntries = ledgerEntries,
+                                    isOwner = permissions.isOwner,
                                     onSaveCustomer = viewModel::saveCustomer,
+                                    onDeleteCustomer = viewModel::deleteCustomer,
                                     onPayCustomerDebt = viewModel::payCustomerDebt,
                                     onSaveSupplier = viewModel::saveSupplier,
+                                    onDeleteSupplier = viewModel::deleteSupplier,
                                     onPaySupplierDebt = viewModel::paySupplierDebt,
                                     onConfirmPurchase = viewModel::confirmPurchase,
+                                    onPayPurchaseBalance = viewModel::payPurchaseBalance,
+                                    onReturnPurchase = viewModel::returnPurchase,
                                     onNotify = ::notify
                                 )
 

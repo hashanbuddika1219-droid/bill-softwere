@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,23 +18,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -65,20 +68,22 @@ import com.example.export.ReportExporter
 import com.example.hardware.EscPosPrinter
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.CleanCard
+import com.example.ui.components.CleanPillChip
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillSegmentedTabs
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatDateTime
 import com.example.ui.components.formatMoney
-import com.example.ui.components.formatQty
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BrandTeal
-import com.example.ui.theme.BrandTealContainer
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
 import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.StatusDangerBg
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusSuccessBg
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningBg
 import kotlinx.coroutines.launch
 
 @Composable
@@ -89,11 +94,16 @@ fun PartiesScreen(
     purchases: List<Purchase>,
     products: List<Product>,
     ledgerEntries: List<LedgerEntry>,
+    isOwner: Boolean = true,
     onSaveCustomer: (String?, String, String, String, Double) -> Unit,
+    onDeleteCustomer: (Customer) -> Unit = {},
     onPayCustomerDebt: (Customer, Double, String) -> Unit,
     onSaveSupplier: (String?, String, String, String) -> Unit,
+    onDeleteSupplier: (Supplier) -> Unit = {},
     onPaySupplierDebt: (Supplier, Double, String) -> Unit,
     onConfirmPurchase: (Supplier, List<BillLineItem>, Double, Double, Double, String) -> Unit,
+    onPayPurchaseBalance: (Purchase, Double, String) -> Unit = { _, _, _ -> },
+    onReturnPurchase: (Purchase, String) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -102,15 +112,65 @@ fun PartiesScreen(
     val cur = shop.currency
 
     var tab by remember { mutableIntStateOf(0) } // 0=Customers, 1=Suppliers, 2=Purchases
+    var searchQuery by remember { mutableStateOf("") }
+    var onlyDue by remember { mutableStateOf(false) }
+
     var showCustomerDialog by remember { mutableStateOf(false) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
+    var deletingCustomer by remember { mutableStateOf<Customer?>(null) }
     var payingCustomer by remember { mutableStateOf<Customer?>(null) }
     var statementCustomer by remember { mutableStateOf<Customer?>(null) }
 
     var showSupplierDialog by remember { mutableStateOf(false) }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var deletingSupplier by remember { mutableStateOf<Supplier?>(null) }
     var payingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var statementSupplier by remember { mutableStateOf<Supplier?>(null) }
+
     var showPurchaseDialog by remember { mutableStateOf(false) }
+    var viewingPurchase by remember { mutableStateOf<Purchase?>(null) }
+    var payingPurchase by remember { mutableStateOf<Purchase?>(null) }
+
+    fun dialPhone(phone: String) {
+        val clean = phone.trim()
+        if (clean.isBlank()) {
+            onNotify("No phone number saved")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean"))
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            onNotify("Could not open dialer")
+        }
+    }
+
+    val q = searchQuery.trim()
+    val filteredCustomers = remember(customers, q, onlyDue) {
+        customers.filter { c ->
+            val matchQ = q.isEmpty() || c.name.contains(q, true) || c.phone.contains(q, true) || c.address.contains(q, true)
+            val matchDue = !onlyDue || c.outstandingBalance > 0.01
+            matchQ && matchDue
+        }
+    }
+    val filteredSuppliers = remember(suppliers, q, onlyDue) {
+        suppliers.filter { s ->
+            val matchQ = q.isEmpty() || s.name.contains(q, true) || s.phone.contains(q, true) || s.address.contains(q, true)
+            val matchDue = !onlyDue || s.outstandingBalance > 0.01
+            matchQ && matchDue
+        }
+    }
+    val filteredPurchases = remember(purchases, q, onlyDue) {
+        purchases.filter { po ->
+            val matchQ = q.isEmpty() || po.purchaseNumber.contains(q, true) || po.supplierName.contains(q, true) || po.notes.contains(q, true)
+            val matchDue = !onlyDue || (po.status != "RETURNED" && po.outstandingAmount > 0.01)
+            matchQ && matchDue
+        }
+    }
+
+    val totalCustomerDue = remember(customers) { customers.sumOf { it.outstandingBalance.coerceAtLeast(0.0) } }
+    val totalSupplierDue = remember(suppliers) { suppliers.sumOf { it.outstandingBalance.coerceAtLeast(0.0) } }
+    val totalPurchaseVol = remember(purchases) { purchases.filter { it.status != "RETURNED" }.sumOf { it.totalAmount } }
 
     Box(
         modifier = Modifier
@@ -124,9 +184,25 @@ fun PartiesScreen(
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                Text(strings.navParties, style = MaterialTheme.typography.headlineMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.navParties, style = MaterialTheme.typography.headlineMedium)
+                    val summaryLabel = when (tab) {
+                        0 -> "Receivable: ${formatMoney(totalCustomerDue, cur)}"
+                        1 -> "Payable: ${formatMoney(totalSupplierDue, cur)}"
+                        else -> "Total: ${formatMoney(totalPurchaseVol, cur)}"
+                    }
+                    StatusPill(
+                        text = summaryLabel,
+                        textColor = if ((tab == 0 && totalCustomerDue > 0) || (tab == 1 && totalSupplierDue > 0)) StatusDanger else BrandTeal,
+                        backgroundColor = if ((tab == 0 && totalCustomerDue > 0) || (tab == 1 && totalSupplierDue > 0)) StatusDangerBg else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
-                com.example.ui.components.PillSegmentedTabs(
+                PillSegmentedTabs(
                     tabs = listOf(
                         "${strings.customers} (${customers.size})",
                         "${strings.suppliers} (${suppliers.size})",
@@ -136,19 +212,60 @@ fun PartiesScreen(
                     onSelect = { tab = it },
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            when (tab) {
+                                0 -> "Search customer name or phone..."
+                                1 -> "Search supplier name or phone..."
+                                else -> "Search PO number or supplier..."
+                            },
+                            maxLines = 1
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("parties_search_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        CleanPillChip(
+                            label = "All",
+                            selected = !onlyDue,
+                            onClick = { onlyDue = false }
+                        )
+                    }
+                    item {
+                        CleanPillChip(
+                            label = if (tab == 2) "Unpaid POs" else "Has Due",
+                            selected = onlyDue,
+                            onClick = { onlyDue = true }
+                        )
+                    }
+                }
             }
             HorizontalDivider(color = BorderHairline)
 
             when (tab) {
                 0 -> {
-                    if (customers.isEmpty()) {
-                        EmptyStatePanel(Icons.Default.People, strings.noData, "Add credit customers to track limits, balances, and statements.")
+                    if (filteredCustomers.isEmpty()) {
+                        EmptyStatePanel(
+                            Icons.Default.People,
+                            strings.noData,
+                            if (customers.isEmpty()) "Add credit customers to track limits, balances, and statements." else "No matching customers."
+                        )
                     } else {
                         LazyColumn(
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 88.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(customers, key = { it.id }) { c ->
+                            items(filteredCustomers, key = { it.id }) { c ->
+                                val overLimit = c.creditLimit > 0 && c.outstandingBalance > c.creditLimit
                                 CleanCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(14.dp)) {
                                         Row(
@@ -158,12 +275,16 @@ fun PartiesScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(c.name, style = MaterialTheme.typography.titleMedium)
-                                                Text("${c.phone} ${if (c.address.isNotBlank()) "• ${c.address}" else ""}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                                                Text(
+                                                    listOf(c.phone, c.address).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "No contact details" },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = InkSecondary
+                                                )
                                             }
                                             StatusPill(
                                                 text = formatMoney(c.outstandingBalance, cur),
-                                                textColor = if (c.outstandingBalance > 0) StatusDanger else StatusSuccess,
-                                                backgroundColor = if (c.outstandingBalance > 0) StatusDangerBg else StatusSuccessBg
+                                                textColor = if (c.outstandingBalance > 0.01) StatusDanger else StatusSuccess,
+                                                backgroundColor = if (c.outstandingBalance > 0.01) StatusDangerBg else StatusSuccessBg
                                             )
                                         }
                                         Spacer(Modifier.height(6.dp))
@@ -172,15 +293,49 @@ fun PartiesScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = InkTertiary
                                         )
+                                        if (overLimit) {
+                                            Spacer(Modifier.height(4.dp))
+                                            StatusPill("Credit limit exceeded", StatusWarning, StatusWarningBg)
+                                        }
                                         Spacer(Modifier.height(8.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(onClick = { payingCustomer = c }) {
-                                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(strings.recordPayment)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(onClick = { payingCustomer = c }) {
+                                                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(strings.recordPayment)
+                                                }
+                                                OutlinedButton(onClick = { statementCustomer = c }) {
+                                                    Text(strings.statement)
+                                                }
                                             }
-                                            OutlinedButton(onClick = { statementCustomer = c }) {
-                                                Text(strings.statement)
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            if (c.phone.isNotBlank()) {
+                                                IconButton(onClick = { dialPhone(c.phone) }) {
+                                                    Icon(Icons.Default.Call, contentDescription = "Call ${c.name}", tint = BrandTeal, modifier = Modifier.size(20.dp))
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { editingCustomer = c; showCustomerDialog = true },
+                                                modifier = Modifier.testTag("edit_customer_${c.id}")
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(20.dp))
+                                            }
+                                            if (isOwner) {
+                                                IconButton(
+                                                    onClick = { deletingCustomer = c },
+                                                    modifier = Modifier.testTag("delete_customer_${c.id}")
+                                                ) {
+                                                    Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = StatusDanger, modifier = Modifier.size(20.dp))
+                                                }
                                             }
                                         }
                                     }
@@ -190,14 +345,18 @@ fun PartiesScreen(
                     }
                 }
                 1 -> {
-                    if (suppliers.isEmpty()) {
-                        EmptyStatePanel(Icons.Default.LocalShipping, strings.noData, "Add suppliers to log purchases and track payable balances.")
+                    if (filteredSuppliers.isEmpty()) {
+                        EmptyStatePanel(
+                            Icons.Default.LocalShipping,
+                            strings.noData,
+                            if (suppliers.isEmpty()) "Add suppliers to log purchases and track payable balances." else "No matching suppliers."
+                        )
                     } else {
                         LazyColumn(
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 88.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(suppliers, key = { it.id }) { s ->
+                            items(filteredSuppliers, key = { it.id }) { s ->
                                 CleanCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(14.dp)) {
                                         Row(
@@ -207,12 +366,16 @@ fun PartiesScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(s.name, style = MaterialTheme.typography.titleMedium)
-                                                Text(s.phone, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                                                Text(
+                                                    listOf(s.phone, s.address).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "No contact details" },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = InkSecondary
+                                                )
                                             }
                                             StatusPill(
                                                 text = formatMoney(s.outstandingBalance, cur),
-                                                textColor = if (s.outstandingBalance > 0) StatusDanger else StatusSuccess,
-                                                backgroundColor = if (s.outstandingBalance > 0) StatusDangerBg else StatusSuccessBg
+                                                textColor = if (s.outstandingBalance > 0.01) StatusDanger else StatusSuccess,
+                                                backgroundColor = if (s.outstandingBalance > 0.01) StatusDangerBg else StatusSuccessBg
                                             )
                                         }
                                         Spacer(Modifier.height(6.dp))
@@ -222,10 +385,39 @@ fun PartiesScreen(
                                             color = InkTertiary
                                         )
                                         Spacer(Modifier.height(8.dp))
-                                        OutlinedButton(onClick = { payingSupplier = s }) {
-                                            Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(strings.recordPayment)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { payingSupplier = s }) {
+                                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(strings.recordPayment)
+                                            }
+                                            OutlinedButton(onClick = { statementSupplier = s }) {
+                                                Text(strings.statement)
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            if (s.phone.isNotBlank()) {
+                                                IconButton(onClick = { dialPhone(s.phone) }) {
+                                                    Icon(Icons.Default.Call, contentDescription = "Call ${s.name}", tint = BrandTeal, modifier = Modifier.size(20.dp))
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { editingSupplier = s; showSupplierDialog = true },
+                                                modifier = Modifier.testTag("edit_supplier_${s.id}")
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(20.dp))
+                                            }
+                                            if (isOwner) {
+                                                IconButton(
+                                                    onClick = { deletingSupplier = s },
+                                                    modifier = Modifier.testTag("delete_supplier_${s.id}")
+                                                ) {
+                                                    Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = StatusDanger, modifier = Modifier.size(20.dp))
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -234,30 +426,66 @@ fun PartiesScreen(
                     }
                 }
                 2 -> {
-                    if (purchases.isEmpty()) {
-                        EmptyStatePanel(Icons.Default.ReceiptLong, strings.noData, "Confirm purchase entries to auto-increment inventory stock.")
+                    if (filteredPurchases.isEmpty()) {
+                        EmptyStatePanel(
+                            Icons.Default.ReceiptLong,
+                            strings.noData,
+                            if (purchases.isEmpty()) "Confirm purchase entries to auto-increment inventory stock." else "No matching purchases."
+                        )
                     } else {
                         LazyColumn(
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 88.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(purchases, key = { it.id }) { po ->
-                                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                            items(filteredPurchases, key = { it.id }) { po ->
+                                val isReturned = po.status == "RETURNED"
+                                CleanCard(
+                                    onClick = { viewingPurchase = po },
+                                    modifier = Modifier.fillMaxWidth().testTag("purchase_card_${po.id}")
+                                ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(14.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(po.purchaseNumber, style = MaterialTheme.typography.titleSmall)
-                                            Text("${po.supplierName} • ${po.parsedItems().size} items", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
-                                            Text(formatDateTime(po.createdAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = InkTertiary)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(po.purchaseNumber, style = MaterialTheme.typography.titleSmall)
+                                                StatusPill(
+                                                    text = po.status,
+                                                    textColor = if (isReturned) StatusDanger else StatusSuccess,
+                                                    backgroundColor = if (isReturned) StatusDangerBg else StatusSuccessBg
+                                                )
+                                            }
+                                            Text(
+                                                "${po.supplierName} • ${po.parsedItems().size} items",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = InkSecondary
+                                            )
+                                            Text(
+                                                formatDateTime(po.createdAt?.toDate()),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = InkTertiary
+                                            )
+                                            if (po.notes.isNotBlank()) {
+                                                Text(po.notes, style = MaterialTheme.typography.labelSmall, color = InkSecondary, maxLines = 1)
+                                            }
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text(formatMoney(po.totalAmount, cur), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = BrandTeal)
-                                            if (po.outstandingAmount > 0) {
+                                            Text(
+                                                formatMoney(po.totalAmount, cur),
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isReturned) InkTertiary else BrandTeal
+                                            )
+                                            if (!isReturned && po.outstandingAmount > 0.01) {
                                                 Text("Due: ${formatMoney(po.outstandingAmount, cur)}", style = MaterialTheme.typography.labelSmall, color = StatusDanger)
+                                            } else if (!isReturned) {
+                                                Text("Paid", style = MaterialTheme.typography.labelSmall, color = StatusSuccess)
                                             }
+                                            Text("Tap to view", style = MaterialTheme.typography.labelSmall, color = InkTertiary)
                                         }
                                     }
                                 }
@@ -292,25 +520,26 @@ fun PartiesScreen(
     }
 
     if (showCustomerDialog) {
-        var name by remember { mutableStateOf(editingCustomer?.name ?: "") }
-        var phone by remember { mutableStateOf(editingCustomer?.phone ?: "") }
-        var addr by remember { mutableStateOf(editingCustomer?.address ?: "") }
-        var limit by remember { mutableStateOf(editingCustomer?.creditLimit?.toString() ?: "50000") }
+        val curEdit = editingCustomer
+        var name by remember(curEdit?.id) { mutableStateOf(curEdit?.name ?: "") }
+        var phone by remember(curEdit?.id) { mutableStateOf(curEdit?.phone ?: "") }
+        var addr by remember(curEdit?.id) { mutableStateOf(curEdit?.address ?: "") }
+        var limit by remember(curEdit?.id) { mutableStateOf(curEdit?.creditLimit?.toString() ?: "50000") }
         AlertDialog(
             onDismissRequest = { showCustomerDialog = false },
             properties = DialogProperties(dismissOnClickOutside = false),
-            title = { Text(strings.addCustomer) },
+            title = { Text(if (curEdit == null) strings.addCustomer else "Edit Customer") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true)
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, singleLine = true)
-                    OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text(strings.address) }, singleLine = true)
-                    OutlinedTextField(value = limit, onValueChange = { limit = it }, label = { Text("${strings.creditLimit} ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text(strings.address) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = limit, onValueChange = { limit = it }, label = { Text("${strings.creditLimit} ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    onSaveCustomer(editingCustomer?.id, name, phone, addr, limit.toDoubleOrNull() ?: 0.0)
+                    onSaveCustomer(curEdit?.id, name, phone, addr, limit.toDoubleOrNull() ?: 0.0)
                     showCustomerDialog = false
                 }, enabled = name.isNotBlank()) { Text(strings.save) }
             },
@@ -319,27 +548,56 @@ fun PartiesScreen(
     }
 
     if (showSupplierDialog) {
-        var name by remember { mutableStateOf(editingSupplier?.name ?: "") }
-        var phone by remember { mutableStateOf(editingSupplier?.phone ?: "") }
-        var addr by remember { mutableStateOf(editingSupplier?.address ?: "") }
+        val curEdit = editingSupplier
+        var name by remember(curEdit?.id) { mutableStateOf(curEdit?.name ?: "") }
+        var phone by remember(curEdit?.id) { mutableStateOf(curEdit?.phone ?: "") }
+        var addr by remember(curEdit?.id) { mutableStateOf(curEdit?.address ?: "") }
         AlertDialog(
             onDismissRequest = { showSupplierDialog = false },
             properties = DialogProperties(dismissOnClickOutside = false),
-            title = { Text(strings.addSupplier) },
+            title = { Text(if (curEdit == null) strings.addSupplier else "Edit Supplier") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name*") }, singleLine = true)
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, singleLine = true)
-                    OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text(strings.address) }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text(strings.address) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    onSaveSupplier(editingSupplier?.id, name, phone, addr)
+                    onSaveSupplier(curEdit?.id, name, phone, addr)
                     showSupplierDialog = false
                 }, enabled = name.isNotBlank()) { Text(strings.save) }
             },
             dismissButton = { TextButton(onClick = { showSupplierDialog = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    deletingCustomer?.let { c ->
+        PartyDeleteConfirmDialog(
+            partyTypeLabel = "Customer",
+            partyName = c.name,
+            currency = cur,
+            outstandingBalance = c.outstandingBalance,
+            onDismiss = { deletingCustomer = null },
+            onConfirm = {
+                onDeleteCustomer(c)
+                deletingCustomer = null
+            }
+        )
+    }
+
+    deletingSupplier?.let { s ->
+        PartyDeleteConfirmDialog(
+            partyTypeLabel = "Supplier",
+            partyName = s.name,
+            currency = cur,
+            outstandingBalance = s.outstandingBalance,
+            onDismiss = { deletingSupplier = null },
+            onConfirm = {
+                onDeleteSupplier(s)
+                deletingSupplier = null
+            }
         )
     }
 
@@ -371,64 +629,97 @@ fun PartiesScreen(
 
     statementCustomer?.let { c ->
         val entries = ledgerEntries.filter { it.partyType == "CUSTOMER" && it.partyId == c.id }
-        AlertDialog(
-            onDismissRequest = { statementCustomer = null },
-            title = { Text("${c.name} • ${strings.statement}") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("${strings.outstanding}: ${formatMoney(c.outstandingBalance, cur)}", style = MaterialTheme.typography.titleMedium, color = if (c.outstandingBalance > 0) StatusDanger else StatusSuccess)
-                    HorizontalDivider(color = BorderHairline)
-                    if (entries.isEmpty()) {
-                        Text("No credit or payment ledger entries yet.", color = InkSecondary)
-                    } else {
-                        entries.forEach { e ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(e.entryType, style = MaterialTheme.typography.labelLarge)
-                                    Text("${e.reference} • ${formatDateTime(e.createdAt?.toDate())}", style = MaterialTheme.typography.labelSmall, color = InkTertiary)
-                                }
-                                Text(formatMoney(e.amount, cur), style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                val bytes = EscPosPrinter.buildCustomerStatementBytes(shop, c, entries)
-                                EscPosPrinter.sendRawBytes(
-                                    context,
-                                    PrinterType.safeValueOf(shop.printerType),
-                                    shop.printerAddress,
-                                    shop.printerPort.toInt(),
-                                    bytes
-                                ).onSuccess { onNotify("Statement printed") }
-                                    .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.printStatement)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            ReportExporter.exportCustomerStatementPdf(context, shop, c, entries)
-                                .onFailure { onNotify(it.localizedMessage ?: "Export failed") }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.exportPdf)
-                    }
+        PartyStatementDialog(
+            title = "${c.name} • ${strings.statement}",
+            currency = cur,
+            outstanding = c.outstandingBalance,
+            totalVolumeLabel = strings.totalPurchases,
+            totalVolume = c.totalPurchases,
+            totalPaid = c.totalPaid,
+            entries = entries,
+            onPrint = {
+                scope.launch {
+                    val bytes = EscPosPrinter.buildCustomerStatementBytes(shop, c, entries)
+                    EscPosPrinter.sendRawBytes(
+                        context,
+                        PrinterType.safeValueOf(shop.printerType),
+                        shop.printerAddress,
+                        shop.printerPort.toInt(),
+                        bytes
+                    ).onSuccess { onNotify("Statement printed") }
+                        .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
                 }
             },
-            confirmButton = { TextButton(onClick = { statementCustomer = null }) { Text(strings.close) } }
+            onExportPdf = {
+                ReportExporter.exportCustomerStatementPdf(context, shop, c, entries)
+                    .onFailure { onNotify(it.localizedMessage ?: "Export failed") }
+            },
+            onDismiss = { statementCustomer = null }
+        )
+    }
+
+    statementSupplier?.let { s ->
+        val entries = ledgerEntries.filter { it.partyType == "SUPPLIER" && it.partyId == s.id }
+        PartyStatementDialog(
+            title = "${s.name} • ${strings.statement}",
+            currency = cur,
+            outstanding = s.outstandingBalance,
+            totalVolumeLabel = "Purchased",
+            totalVolume = s.totalPurchased,
+            totalPaid = s.totalPaid,
+            entries = entries,
+            onPrint = null,
+            onExportPdf = {
+                val rows = mutableListOf(
+                    "Supplier" to s.name,
+                    "Phone" to s.phone,
+                    "Total Purchased" to formatMoney(s.totalPurchased, cur),
+                    "Total Paid" to formatMoney(s.totalPaid, cur),
+                    "Outstanding Payable" to formatMoney(s.outstandingBalance, cur),
+                    "--- LEDGER ---" to ""
+                )
+                entries.forEach { e ->
+                    rows.add("${formatDateTime(e.createdAt?.toDate())} ${e.entryType} (${e.reference})" to formatMoney(e.amount, cur))
+                }
+                ReportExporter.exportTextReportPdf(
+                    context = context,
+                    fileName = "supplier_${s.name.replace("[^a-zA-Z0-9]".toRegex(), "_").take(20)}",
+                    title = "${shop.name} — Supplier Statement",
+                    subtitle = s.name,
+                    rows = rows
+                ).onFailure { onNotify(it.localizedMessage ?: "Export failed") }
+            },
+            onDismiss = { statementSupplier = null }
+        )
+    }
+
+    viewingPurchase?.let { po ->
+        PurchaseDetailDialog(
+            purchase = po,
+            currency = cur,
+            canReturn = isOwner,
+            onPayBalance = {
+                viewingPurchase = null
+                payingPurchase = po
+            },
+            onReturnPurchase = { reason ->
+                onReturnPurchase(po, reason)
+                viewingPurchase = null
+            },
+            onDismiss = { viewingPurchase = null }
+        )
+    }
+
+    payingPurchase?.let { po ->
+        DebtPaymentDialog(
+            title = "${po.purchaseNumber} — Pay Due",
+            currency = cur,
+            outstanding = po.outstandingAmount,
+            onDismiss = { payingPurchase = null },
+            onConfirm = { amt, notes ->
+                onPayPurchaseBalance(po, amt, notes)
+                payingPurchase = null
+            }
         )
     }
 
@@ -444,153 +735,4 @@ fun PartiesScreen(
             }
         )
     }
-}
-
-@Composable
-private fun DebtPaymentDialog(
-    title: String,
-    currency: String,
-    outstanding: Double,
-    onDismiss: () -> Unit,
-    onConfirm: (Double, String) -> Unit
-) {
-    val strings = LocalAppStrings.current
-    var amount by remember { mutableStateOf(if (outstanding > 0) "%.2f".format(outstanding) else "") }
-    var notes by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${strings.outstanding}: ${formatMoney(outstanding, currency)}", color = InkSecondary)
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    label = { Text("Payment Amount ($currency)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
-                )
-                if (outstanding > 0) {
-                    TextButton(onClick = { amount = "%.2f".format(outstanding) }) {
-                        Text(strings.fullSettlement)
-                    }
-                }
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val amt = amount.toDoubleOrNull() ?: 0.0
-                    if (amt > 0.0) onConfirm(amt, notes)
-                },
-                enabled = (amount.toDoubleOrNull() ?: 0.0) > 0.0
-            ) { Text(strings.confirm) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
-    )
-}
-
-@Composable
-private fun NewPurchaseDialog(
-    currency: String,
-    suppliers: List<Supplier>,
-    products: List<Product>,
-    onDismiss: () -> Unit,
-    onConfirm: (Supplier, List<BillLineItem>, Double, Double, Double, String) -> Unit
-) {
-    val strings = LocalAppStrings.current
-    var selectedSup by remember { mutableStateOf(suppliers.first()) }
-    var selectedProd by remember { mutableStateOf(products.first()) }
-    var qtyStr by remember { mutableStateOf("10") }
-    var costStr by remember { mutableStateOf(products.first().purchasePrice.toString()) }
-    var lines by remember { mutableStateOf(emptyList<BillLineItem>()) }
-    var discStr by remember { mutableStateOf("0") }
-    var extraStr by remember { mutableStateOf("0") }
-    var paidStr by remember { mutableStateOf("0") }
-    var notes by remember { mutableStateOf("") }
-
-    val sub = lines.sumOf { it.qty * it.purchasePrice }
-    val total = (sub - (discStr.toDoubleOrNull() ?: 0.0) + (extraStr.toDoubleOrNull() ?: 0.0)).coerceAtLeast(0.0)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(strings.newPurchase) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Supplier", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(suppliers, key = { it.id }) { s ->
-                        FilterChip(selected = selectedSup.id == s.id, onClick = { selectedSup = s }, label = { Text(s.name) })
-                    }
-                }
-                Text("Add Item", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(products, key = { it.id }) { p ->
-                        FilterChip(
-                            selected = selectedProd.id == p.id,
-                            onClick = { selectedProd = p; costStr = p.purchasePrice.toString() },
-                            label = { Text(p.name) }
-                        )
-                    }
-                }
-                val pUnit = com.example.ui.components.UnitUtils.normalizeUnit(selectedProd.unit)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty ($pUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Cost/$pUnit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    Button(onClick = {
-                        val q = com.example.ui.components.UnitUtils.roundQty(qtyStr.toDoubleOrNull() ?: 0.0)
-                        val c = costStr.toDoubleOrNull() ?: 0.0
-                        if (q > 0) {
-                            lines = lines + BillLineItem(
-                                productId = selectedProd.id, name = selectedProd.name,
-                                barcode = selectedProd.barcode, unit = pUnit,
-                                qty = q, purchasePrice = c, unitPrice = c,
-                                total = com.example.ui.components.UnitUtils.roundMoney(q * c)
-                            )
-                        }
-                    }) { Text("+") }
-                }
-                lines.forEachIndexed { idx, l ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "• ${l.name}: ${formatQty(l.qty)} ${l.unit} x ${formatMoney(l.purchasePrice, currency)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = BrandTeal,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { lines = lines.filterIndexed { i, _ -> i != idx } }) {
-                            Text("Remove", color = StatusDanger, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                HorizontalDivider(color = BorderHairline)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = discStr, onValueChange = { discStr = it }, label = { Text(strings.discount) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = extraStr, onValueChange = { extraStr = it }, label = { Text("Extra Exp") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                }
-                OutlinedTextField(value = paidStr, onValueChange = { paidStr = it }, label = { Text("${strings.paid} ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("Total Purchase: ${formatMoney(total, currency)}", style = MaterialTheme.typography.titleMedium, color = BrandTeal)
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onConfirm(selectedSup, lines, discStr.toDoubleOrNull() ?: 0.0, extraStr.toDoubleOrNull() ?: 0.0, paidStr.toDoubleOrNull() ?: 0.0, notes)
-                },
-                enabled = lines.isNotEmpty()
-            ) { Text(strings.confirm) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
-    )
 }

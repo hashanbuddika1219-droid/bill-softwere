@@ -353,6 +353,215 @@ suspend fun SmartShopRepository.confirmPurchaseAtomic(
     batch.commit().await()
 }
 
+suspend fun SmartShopRepository.deleteCustomer(
+    shop: Shop,
+    customer: Customer,
+    actorName: String
+): Result<Unit> = runSafeWrite("shops/${shop.id}/customers/${customer.id}") { uid ->
+    val shopRef = db.collection("shops").document(shop.id)
+    val batch = db.batch()
+    batch.delete(shopRef.collection("customers").document(customer.id))
+    batch.set(
+        shopRef.collection("auditLogs").document(newId("log")),
+        mapOf(
+            "shopId" to shop.id,
+            "ownerId" to shop.ownerId,
+            "memberUids" to shop.memberUids,
+            "actorUid" to uid,
+            "actorName" to actorName.take(120),
+            "action" to "CUSTOMER_DELETED",
+            "details" to "Deleted customer ${customer.name} (bal: ${shop.currency} ${"%.2f".format(customer.outstandingBalance)})".take(400),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+    )
+    batch.commit().await()
+}
+
+suspend fun SmartShopRepository.deleteSupplier(
+    shop: Shop,
+    supplier: Supplier,
+    actorName: String
+): Result<Unit> = runSafeWrite("shops/${shop.id}/suppliers/${supplier.id}") { uid ->
+    val shopRef = db.collection("shops").document(shop.id)
+    val batch = db.batch()
+    batch.delete(shopRef.collection("suppliers").document(supplier.id))
+    batch.set(
+        shopRef.collection("auditLogs").document(newId("log")),
+        mapOf(
+            "shopId" to shop.id,
+            "ownerId" to shop.ownerId,
+            "memberUids" to shop.memberUids,
+            "actorUid" to uid,
+            "actorName" to actorName.take(120),
+            "action" to "SUPPLIER_DELETED",
+            "details" to "Deleted supplier ${supplier.name} (bal: ${shop.currency} ${"%.2f".format(supplier.outstandingBalance)})".take(400),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+    )
+    batch.commit().await()
+}
+
+suspend fun SmartShopRepository.payPurchaseBalance(
+    shop: Shop,
+    purchase: Purchase,
+    supplier: Supplier?,
+    amount: Double,
+    notes: String,
+    actorName: String
+): Result<Unit> = runSafeWrite("shops/${shop.id}/purchases/${purchase.id}") { uid ->
+    require(purchase.status != "RETURNED") { "Cannot pay a returned purchase" }
+    require(amount > 0.0) { "Amount must be greater than 0" }
+    val clampedPay = minOf(amount, purchase.outstandingAmount.coerceAtLeast(0.0))
+    require(clampedPay > 0.0) { "This purchase is already fully paid" }
+    val newPaid = purchase.paidAmount + clampedPay
+    val newOut = (purchase.outstandingAmount - clampedPay).coerceAtLeast(0.0)
+    val shopRef = db.collection("shops").document(shop.id)
+    val batch = db.batch()
+    batch.update(
+        shopRef.collection("purchases").document(purchase.id),
+        mapOf(
+            "paidAmount" to newPaid,
+            "outstandingAmount" to newOut,
+            "notes" to (if (notes.isNotBlank()) "${purchase.notes} | $notes".trim(' ', '|') else purchase.notes).take(300),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    )
+    if (supplier != null) {
+        batch.update(
+            shopRef.collection("suppliers").document(supplier.id),
+            mapOf(
+                "totalPaid" to FieldValue.increment(clampedPay),
+                "outstandingBalance" to FieldValue.increment(-clampedPay),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.set(
+            shopRef.collection("ledgerEntries").document(newId("led")),
+            mapOf(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "partyType" to "SUPPLIER",
+                "partyId" to supplier.id,
+                "partyName" to supplier.name.take(140),
+                "entryType" to "SUPPLIER_PAYMENT",
+                "amount" to clampedPay,
+                "balanceAfter" to (supplier.outstandingBalance - clampedPay),
+                "reference" to purchase.purchaseNumber,
+                "notes" to notes.trim().ifBlank { "Payment for ${purchase.purchaseNumber}" }.take(300),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+    }
+    batch.set(
+        shopRef.collection("auditLogs").document(newId("log")),
+        mapOf(
+            "shopId" to shop.id,
+            "ownerId" to shop.ownerId,
+            "memberUids" to shop.memberUids,
+            "actorUid" to uid,
+            "actorName" to actorName.take(120),
+            "action" to "PURCHASE_PAYMENT",
+            "details" to "${purchase.purchaseNumber} paid ${shop.currency} ${"%.2f".format(clampedPay)}".take(400),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+    )
+    batch.commit().await()
+}
+
+suspend fun SmartShopRepository.returnPurchaseAtomic(
+    shop: Shop,
+    purchase: Purchase,
+    supplier: Supplier?,
+    reason: String,
+    actorName: String
+): Result<Unit> = runSafeWrite("shops/${shop.id}/purchases/${purchase.id}") { uid ->
+    require(purchase.status != "RETURNED") { "Purchase already returned" }
+    val shopRef = db.collection("shops").document(shop.id)
+    val batch = db.batch()
+    val cleanReason = reason.trim().ifBlank { "Purchase returned" }
+    batch.update(
+        shopRef.collection("purchases").document(purchase.id),
+        mapOf(
+            "status" to "RETURNED",
+            "outstandingAmount" to 0.0,
+            "notes" to (if (purchase.notes.isNotBlank()) "${purchase.notes} | RETURNED: $cleanReason" else "RETURNED: $cleanReason").take(300),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    )
+    // Reverse stock increments for linked products
+    purchase.parsedItems().filter { it.productId.isNotBlank() && it.qty > 0.0 }.forEach { line ->
+        batch.update(
+            shopRef.collection("products").document(line.productId),
+            mapOf(
+                "stockQty" to FieldValue.increment(-line.qty),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.set(
+            shopRef.collection("stockMovements").document(newId("mov")),
+            mapOf(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "productId" to line.productId,
+                "productName" to line.name.take(160),
+                "type" to MovementType.PURCHASE_RETURN.name,
+                "qtyDelta" to -line.qty,
+                "reason" to "Return ${purchase.purchaseNumber}: $cleanReason".take(240),
+                "referenceId" to purchase.id,
+                "actorName" to actorName.take(120),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+    }
+    if (supplier != null) {
+        val nextPurchased = (supplier.totalPurchased - purchase.totalAmount).coerceAtLeast(0.0)
+        val nextPaid = (supplier.totalPaid - purchase.paidAmount).coerceAtLeast(0.0)
+        val outReversal = purchase.outstandingAmount.coerceAtLeast(0.0)
+        batch.update(
+            shopRef.collection("suppliers").document(supplier.id),
+            mapOf(
+                "totalPurchased" to nextPurchased,
+                "totalPaid" to nextPaid,
+                "outstandingBalance" to FieldValue.increment(-outReversal),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.set(
+            shopRef.collection("ledgerEntries").document(newId("led")),
+            mapOf(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "partyType" to "SUPPLIER",
+                "partyId" to supplier.id,
+                "partyName" to supplier.name.take(140),
+                "entryType" to "RETURN_CREDIT",
+                "amount" to purchase.totalAmount,
+                "balanceAfter" to (supplier.outstandingBalance - outReversal),
+                "reference" to purchase.purchaseNumber,
+                "notes" to cleanReason.take(300),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+    }
+    batch.set(
+        shopRef.collection("auditLogs").document(newId("log")),
+        mapOf(
+            "shopId" to shop.id,
+            "ownerId" to shop.ownerId,
+            "memberUids" to shop.memberUids,
+            "actorUid" to uid,
+            "actorName" to actorName.take(120),
+            "action" to "PURCHASE_RETURNED",
+            "details" to "Returned ${purchase.purchaseNumber} (${purchase.supplierName}) • $cleanReason".take(400),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+    )
+    batch.commit().await()
+}
+
 // ---------- Ledger, Expenses, Staff, Shifts, Audit ----------
 fun SmartShopRepository.observeLedgerEntries(shopId: String): Flow<List<LedgerEntry>> = flow {
     val uid = requireUid()
