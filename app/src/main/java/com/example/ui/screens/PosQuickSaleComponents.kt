@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +8,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,26 +65,29 @@ fun QuickSaleGridTile(
         color = MaterialTheme.colorScheme.surface,
         modifier = modifier
             .fillMaxWidth()
-            .height(90.dp)
+            .heightIn(min = 96.dp)
+            .drawWithCache {
+                val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                val stroke = Stroke(
+                    width = 1.4.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRoundRect(
+                        color = strokeColor,
+                        style = stroke,
+                        cornerRadius = radius
+                    )
+                }
+            }
             .testTag("pos_quick_sale_tile")
     ) {
-        Box {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                drawRoundRect(
-                    color = strokeColor,
-                    style = Stroke(
-                        width = 1.5.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
-                    ),
-                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .align(Alignment.CenterStart),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "Quick Sale",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -91,9 +96,9 @@ fun QuickSaleGridTile(
                 )
                 Text(
                     text = "Type a price",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = InkSecondary,
-                    maxLines = 1
+                    maxLines = 2
                 )
             }
         }
@@ -117,7 +122,9 @@ fun PosProductGridCard(
         else -> InkSecondary
     }
     val borderColor = if (inCartQty > 0) BrandTeal else BorderHairline
-    val bgColor = if (inCartQty > 0) BrandTealContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
+    val bgColor = if (inCartQty > 0) BrandTealContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface
+    val priceText = if (isMeasured) "${"%.2f".format(price)}/$cleanUnit" else "%.2f".format(price)
+    val stockText = "${formatQty(product.stockQty)} left"
 
     Surface(
         onClick = onClick,
@@ -126,61 +133,70 @@ fun PosProductGridCard(
         border = BorderStroke(if (inCartQty > 0) 1.5.dp else 1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
-            .height(90.dp)
+            .heightIn(min = 96.dp)
             .testTag("pos_grid_product_${product.id}")
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Text(
                     text = product.name,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = InkPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (inCartQty > 0) {
-                    Spacer(Modifier.height(1.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "×${formatQty(inCartQty)}",
-                        style = MaterialTheme.typography.labelSmall.copy(
+                        style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = BrandTeal
+                        color = BrandTeal,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
+            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
                 Text(
-                    text = if (isMeasured) "${"%.2f".format(price)}/$cleanUnit" else "%.2f".format(price),
+                    text = priceText,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum"
                     ),
                     color = BrandTeal,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "${formatQty(product.stockQty)} left",
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    text = stockText,
+                    style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (product.stockQty <= 0) FontWeight.SemiBold else FontWeight.Normal,
                         fontFeatureSettings = "tnum"
                     ),
                     color = stockColor,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

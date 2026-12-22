@@ -21,6 +21,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -570,6 +572,7 @@ fun DashboardScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroSalesProfitCard(
     currency: String,
@@ -653,61 +656,62 @@ private fun HeroSalesProfitCard(
                 AnimatedContent(
                     targetState = showProfit,
                     transitionSpec = {
-                        fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                        fadeIn(tween(140)) togetherWith fadeOut(tween(100))
                     },
                     label = "hero_content"
                 ) { isProfit ->
                     val displayValue = if (isProfit) metrics.todayNetProfit else metrics.todaySales
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 20.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Text(
                                 text = if (isProfit) "TODAY'S NET PROFIT" else "TODAY'S SALES",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     letterSpacing = 1.1.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = Color.White.copy(alpha = 0.8f)
+                                color = Color.White.copy(alpha = 0.85f)
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = formatMoney(displayValue, currency),
-                                style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = if (isProfit) "EXP ${formatMoney(metrics.todayExpenses, currency)}" else "${metrics.todayBillCount} $billWord",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color.White.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = if (isProfit) "EXP ${formatMoney(metrics.todayExpenses, currency)}" else "${metrics.todayBillCount} $billWord",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = formatMoney(displayValue, currency),
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = Color.White,
+                            maxLines = 2
+                        )
                     }
                 }
             }
 
-            // Progress accent line
-            val ratio = remember(metrics.todaySales, metrics.todayProfit, showProfit) {
+            // Progress accent line (drawn in draw phase — zero recomposition)
+            val ratio = remember(metrics.todaySales, metrics.todayNetProfit, metrics.todayCashSales, showProfit) {
                 if (showProfit) {
                     if (metrics.todaySales <= 0.0) 0.15f
                     else (metrics.todayNetProfit / metrics.todaySales).toFloat().coerceIn(0.08f, 1f)
@@ -716,32 +720,30 @@ private fun HeroSalesProfitCard(
                     else (metrics.todayCashSales / metrics.todaySales).toFloat().coerceIn(0.15f, 1f)
                 }
             }
-            val animatedRatio by animateFloatAsState(
+            val barState = animateFloatAsState(
                 targetValue = ratio,
-                animationSpec = tween(550, easing = FastOutSlowInEasing),
+                animationSpec = tween(280, easing = FastOutSlowInEasing),
                 label = "hero_bar"
             )
-            Box(
+            Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(BrandTealContainer)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(animatedRatio)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(BrandTeal)
+                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = BrandTealContainer, cornerRadius = r)
+                drawRoundRect(
+                    color = BrandTeal,
+                    size = Size(size.width * barState.value, size.height),
+                    cornerRadius = r
                 )
             }
 
-            // Payment Breakdown Dots
-            Row(
+            // Payment Breakdown Dots (wraps cleanly on narrow screens — nothing clips)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (!showProfit) {
                     BreakdownDot(color = BrandTeal, text = "Cash ${formatMoney(metrics.todayCashSales, currency)}")

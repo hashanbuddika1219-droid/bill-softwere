@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -337,7 +339,9 @@ private fun AuthenticatedSmartShopApp(
                 val useRail = maxWidth >= 600.dp
 
                 Scaffold(
-                    contentWindowInsets = WindowInsets.safeDrawing,
+                    contentWindowInsets = WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    ),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (!useRail) {
@@ -345,18 +349,18 @@ private fun AuthenticatedSmartShopApp(
                                 androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.BorderHairline)
                                 NavigationBar(
                                     containerColor = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 0.dp,
-                                    modifier = Modifier.navigationBarsPadding()
+                                    tonalElevation = 0.dp
                                 ) {
                                     navItems.forEachIndexed { idx, (label, filled, outlined) ->
                                         NavigationBarItem(
                                             selected = selectedTab == idx,
+                                            alwaysShowLabel = true,
                                             onClick = {
                                                 selectedTab = idx
                                                 if (idx == 4) moreRoute = MoreRoute.HUB
                                             },
                                             icon = { Icon(if (selectedTab == idx) filled else outlined, contentDescription = label) },
-                                            label = { Text(label, maxLines = 1) },
+                                            label = { Text(label, maxLines = 1, softWrap = false) },
                                             colors = NavigationBarItemDefaults.colors(
                                                 selectedIconColor = BrandTeal,
                                                 selectedTextColor = BrandTeal,
@@ -393,12 +397,7 @@ private fun AuthenticatedSmartShopApp(
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                            AnimatedContent(
-                                targetState = selectedTab,
-                                transitionSpec = { fadeIn(tween(110)) togetherWith fadeOut(tween(80)) },
-                                label = "main_tab_transition"
-                            ) { tab ->
-                                when (tab) {
+                            when (selectedTab) {
                                     0 -> DashboardScreen(
                                         shop = shop,
                                         metrics = metrics,
@@ -553,7 +552,6 @@ private fun AuthenticatedSmartShopApp(
                                         onSignOut = onSignOut,
                                         onNotify = ::notify
                                     )
-                                }
                             }
                         }
                     }

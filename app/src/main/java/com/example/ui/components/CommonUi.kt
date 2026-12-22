@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -100,8 +101,8 @@ fun PillSegmentedTabs(
                 ) {
                     Box(
                         modifier = Modifier
-                            .height(40.dp)
-                            .padding(horizontal = 14.dp),
+                            .heightIn(min = 42.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -111,6 +112,7 @@ fun PillSegmentedTabs(
                             ),
                             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -136,8 +138,8 @@ fun CleanPillChip(
     ) {
         Box(
             modifier = Modifier
-                .height(38.dp)
-                .padding(horizontal = 16.dp),
+                .heightIn(min = 38.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -146,7 +148,8 @@ fun CleanPillChip(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                 ),
                 color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -195,21 +198,21 @@ fun KpiCard(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge.copy(
+                style = MaterialTheme.typography.titleMedium.copy(
                     fontFeatureSettings = "tnum",
                     fontWeight = FontWeight.Bold
                 ),
                 color = valueColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = InkTertiary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

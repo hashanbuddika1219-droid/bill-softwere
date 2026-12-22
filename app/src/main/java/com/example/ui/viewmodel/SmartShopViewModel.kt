@@ -71,7 +71,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -284,7 +287,10 @@ class SmartShopViewModel(
         suppliers
     ) { prods, invs, exps, custs, sups ->
         computeMetrics(prods, invs, exps, custs, sups)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DashboardMetrics())
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DashboardMetrics())
 
     init {
         viewModelScope.launch {

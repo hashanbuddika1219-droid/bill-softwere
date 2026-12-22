@@ -268,46 +268,35 @@ fun PosScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        item {
+                        item(key = "chip_scan_mode") {
                             CleanPillChip(
-                                label = if (confirmScanMode) "Scan: Ask Qty" else "Scan: Fast +1",
+                                label = if (confirmScanMode) "Ask Qty" else "Fast +1",
                                 selected = confirmScanMode,
                                 onClick = onToggleConfirmScanMode,
                                 modifier = Modifier.testTag("pos_scan_mode_chip")
                             )
                         }
-                        item {
+                        item(key = "chip_pricing") {
                             CleanPillChip(
                                 label = if (cart.useWholesalePrice) "Wholesale" else "Retail",
                                 selected = cart.useWholesalePrice,
                                 onClick = onToggleWholesale
                             )
                         }
-                        item {
+                        item(key = "chip_held") {
                             CleanPillChip(
-                                label = "Quick Sale",
-                                selected = false,
-                                onClick = { showQuickSaleDialog = true }
-                            )
-                        }
-                        item {
-                            CleanPillChip(
-                                label = "${strings.heldBills} (${heldBills.size})",
+                                label = "Held (${heldBills.size})",
                                 selected = heldBills.isNotEmpty(),
                                 onClick = { showHeldDialog = true }
                             )
                         }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(categories) { cat ->
+                        items(categories, key = { "cat_$it" }) { cat ->
                             CleanPillChip(
                                 label = cat,
                                 selected = selectedCategory == cat,
@@ -319,14 +308,9 @@ fun PosScreen(
             }
             HorizontalDivider(color = BorderHairline)
 
-            // Animated Grid / List Product Picker with Quick Sale tile
-            AnimatedContent(
-                targetState = isGridMode,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                modifier = Modifier.weight(1f),
-                label = "pos_view_mode"
-            ) { gridMode ->
-                if (gridMode) {
+            // Instant zero-lag Grid / List Product Picker with Quick Sale tile
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (isGridMode) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         modifier = Modifier
