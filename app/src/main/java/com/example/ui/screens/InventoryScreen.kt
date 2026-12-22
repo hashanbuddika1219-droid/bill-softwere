@@ -205,19 +205,21 @@ fun InventoryScreen(
                     placeholder = { Text(strings.searchBarcodeHint) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.fillMaxWidth().testTag("inventory_search_input")
                 )
-                Spacer(Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(tabs.indices.toList()) { idx ->
-                        FilterChip(
+                        com.example.ui.components.CleanPillChip(
+                            label = tabs[idx],
                             selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
-                            label = { Text(tabs[idx]) }
+                            onClick = { selectedTab = idx }
                         )
                     }
                 }
             }
+            androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.BorderHairline)
 
             if (selectedTab == 5) {
                 if (movements.isEmpty()) {

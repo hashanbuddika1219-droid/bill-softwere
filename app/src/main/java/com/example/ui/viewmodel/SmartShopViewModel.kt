@@ -206,7 +206,7 @@ class SmartShopViewModel(
 
     init {
         viewModelScope.launch {
-            preferences.activeShopIdFlow.collect { saved ->
+            preferences.activeShopIdFlow(currentUserId).collect { saved ->
                 if (saved.isNotBlank() && _activeShopId.value.isBlank()) {
                     _activeShopId.value = saved
                 }
@@ -250,7 +250,7 @@ class SmartShopViewModel(
         _activeShopId.value = shopId
         _cart.value = CartState()
         viewModelScope.launch {
-            preferences.setActiveShopId(shopId)
+            preferences.setActiveShopId(currentUserId, shopId)
             repository.updateActiveShop(shopId)
         }
     }
@@ -267,7 +267,7 @@ class SmartShopViewModel(
             val res = repository.createShop(name, businessType, address, phone, currency)
             res.onSuccess { id ->
                 _activeShopId.value = id
-                preferences.setActiveShopId(id)
+                preferences.setActiveShopId(currentUserId, id)
                 _messages.tryEmit("Shop registered successfully")
                 onDone(true)
             }.onFailure {

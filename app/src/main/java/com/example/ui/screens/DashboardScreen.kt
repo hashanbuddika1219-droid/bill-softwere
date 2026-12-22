@@ -124,6 +124,7 @@ fun DashboardScreen(
                 }
                 OutlinedButton(
                     onClick = onSwitchShop,
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.testTag("dashboard_switch_shop_button")
                 ) {
                     Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -131,6 +132,8 @@ fun DashboardScreen(
                     Text(strings.switchShop, maxLines = 1)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = BorderHairline)
         }
 
         // Quick Actions Row
@@ -145,7 +148,7 @@ fun DashboardScreen(
                         .weight(1.3f)
                         .height(50.dp)
                         .testTag("quick_new_bill_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(999.dp)
                 ) {
                     Icon(Icons.Default.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))

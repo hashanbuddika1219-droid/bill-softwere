@@ -125,12 +125,18 @@ fun PartiesScreen(
             ) {
                 Text(strings.navParties, style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("${strings.customers} (${customers.size})") })
-                    FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("${strings.suppliers} (${suppliers.size})") })
-                    FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text("${strings.purchases} (${purchases.size})") })
-                }
+                com.example.ui.components.PillSegmentedTabs(
+                    tabs = listOf(
+                        "${strings.customers} (${customers.size})",
+                        "${strings.suppliers} (${suppliers.size})",
+                        "${strings.purchases} (${purchases.size})"
+                    ),
+                    selectedIndex = tab,
+                    onSelect = { tab = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
+            HorizontalDivider(color = BorderHairline)
 
             when (tab) {
                 0 -> {

@@ -2,16 +2,16 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// SmartShop POS — Clean minimal white & light grey with one deep teal accent
-val BrandTeal = Color(0xFF0F766E)
-val BrandTealDark = Color(0xFF0D5D56)
-val BrandTealContainer = Color(0xFFE6F4F2)
-val BrandTealOnContainer = Color(0xFF0B4641)
+// SmartShop POS — Clean flat white & light grey with one royal blue accent
+val BrandTeal = Color(0xFF0057B8)
+val BrandTealDark = Color(0xFF004494)
+val BrandTealContainer = Color(0xFFE8F1FC)
+val BrandTealOnContainer = Color(0xFF003B7E)
 
 val SurfaceWhite = Color(0xFFFFFFFF)
-val BackgroundLight = Color(0xFFF5F6F8)
-val SurfaceMuted = Color(0xFFEEF0F3)
-val BorderHairline = Color(0xFFE2E6EC)
+val BackgroundLight = Color(0xFFFFFFFF)
+val SurfaceMuted = Color(0xFFF2F4F7)
+val BorderHairline = Color(0xFFE5E7EB)
 
 val InkPrimary = Color(0xFF111827)
 val InkSecondary = Color(0xFF4B5563)

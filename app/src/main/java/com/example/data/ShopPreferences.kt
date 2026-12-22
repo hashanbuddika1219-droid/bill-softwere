@@ -16,13 +16,13 @@ private val Context.smartShopDataStore: DataStore<Preferences> by preferencesDat
 
 class ShopPreferences(private val context: Context) {
     private val keyLanguage = stringPreferencesKey("language_code")
-    private val keyActiveShopId = stringPreferencesKey("active_shop_id")
+    private fun keyActiveShopId(userId: String) = stringPreferencesKey("active_shop_id_$userId")
 
     val languageFlow: Flow<AppLanguage> = context.applicationContext.smartShopDataStore.data
         .map { prefs -> AppLanguage.fromCode(prefs[keyLanguage]) }
 
-    val activeShopIdFlow: Flow<String> = context.applicationContext.smartShopDataStore.data
-        .map { prefs -> prefs[keyActiveShopId] ?: "" }
+    fun activeShopIdFlow(userId: String): Flow<String> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyActiveShopId(userId)] ?: "" }
 
     suspend fun setLanguage(language: AppLanguage) {
         context.applicationContext.smartShopDataStore.edit { prefs ->
@@ -30,9 +30,9 @@ class ShopPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setActiveShopId(shopId: String) {
+    suspend fun setActiveShopId(userId: String, shopId: String) {
         context.applicationContext.smartShopDataStore.edit { prefs ->
-            prefs[keyActiveShopId] = shopId
+            prefs[keyActiveShopId(userId)] = shopId
         }
     }
 }

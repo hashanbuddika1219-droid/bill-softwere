@@ -99,10 +99,10 @@ fun AuthScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AppLanguage.entries.forEach { lang ->
-                    FilterChip(
+                    com.example.ui.components.CleanPillChip(
+                        label = lang.displayLabel,
                         selected = language == lang,
                         onClick = { onLanguageChange(lang) },
-                        label = { Text(lang.displayLabel) },
                         modifier = Modifier.testTag("lang_chip_${lang.code}")
                     )
                 }
@@ -195,18 +195,19 @@ fun AuthScreen(
                             },
                             onAuthCancelled = {
                                 isLoading = false
+                                errorMessage = "Sign-in was cancelled or failed verification. If the Gmail popup closed right after selecting an account, check that this APK's SHA-1 fingerprint is registered in Firebase."
                             },
                             scope = scope
                         )
                     },
                     enabled = !isLoading,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(52.dp)
                         .testTag("google_sign_in_button")
                 ) {
                     if (isLoading) {

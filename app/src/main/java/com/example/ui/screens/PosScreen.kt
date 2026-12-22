@@ -79,6 +79,7 @@ import com.example.export.ReportExporter
 import com.example.hardware.EscPosPrinter
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.CleanCard
+import com.example.ui.components.CleanPillChip
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatMoney
@@ -159,8 +160,8 @@ fun PosScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Search + Barcode Scan bar (also accepts external Bluetooth HID scanner Enter key!)
-            Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, BorderHairline)) {
-                Column(modifier = Modifier.padding(12.dp)) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = searchQuery,
@@ -168,6 +169,7 @@ fun PosScreen(
                             placeholder = { Text(strings.searchBarcodeHint, maxLines = 1) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             singleLine = true,
+                            shape = RoundedCornerShape(999.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = {
                                 val exact = products.firstOrNull {
@@ -188,10 +190,10 @@ fun PosScreen(
                         Spacer(Modifier.width(8.dp))
                         Surface(
                             onClick = onOpenScanner,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .size(56.dp)
+                                .size(52.dp)
                                 .testTag("pos_scan_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -204,41 +206,42 @@ fun PosScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilterChip(
+                        CleanPillChip(
+                            label = if (cart.useWholesalePrice) "Wholesale" else "Retail",
                             selected = cart.useWholesalePrice,
-                            onClick = onToggleWholesale,
-                            label = { Text(if (cart.useWholesalePrice) "Wholesale" else "Retail") }
+                            onClick = onToggleWholesale
                         )
-                        FilterChip(
+                        CleanPillChip(
+                            label = "+ Manual",
                             selected = false,
-                            onClick = { showManualDialog = true },
-                            label = { Text("+ Manual") }
+                            onClick = { showManualDialog = true }
                         )
-                        FilterChip(
+                        CleanPillChip(
+                            label = "${strings.heldBills} (${heldBills.size})",
                             selected = heldBills.isNotEmpty(),
-                            onClick = { showHeldDialog = true },
-                            label = { Text("${strings.heldBills} (${heldBills.size})") }
+                            onClick = { showHeldDialog = true }
                         )
                     }
 
-                    Spacer(Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(categories) { cat ->
-                            FilterChip(
+                            CleanPillChip(
+                                label = cat,
                                 selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
-                                label = { Text(cat) }
+                                onClick = { selectedCategory = cat }
                             )
                         }
                     }
                 }
             }
+            HorizontalDivider(color = BorderHairline)
 
             // Product List
             if (filteredProducts.isEmpty()) {
@@ -250,9 +253,8 @@ fun PosScreen(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.weight(1f).background(MaterialTheme.colorScheme.surface),
+                    contentPadding = PaddingValues(bottom = 96.dp)
                 ) {
                     items(filteredProducts, key = { it.id }) { product ->
                         val activePrice = if (cart.useWholesalePrice && product.wholesalePrice > 0.0) {
@@ -264,73 +266,80 @@ fun PosScreen(
                             product.stockQty <= product.minStock -> StatusWarning
                             else -> InkSecondary
                         }
-                        val stockBg = when {
-                            product.stockQty <= 0 -> StatusDangerBg
-                            product.stockQty <= product.minStock -> StatusWarningBg
-                            else -> MaterialTheme.colorScheme.surfaceVariant
-                        }
-                        CleanCard(
+                        Surface(
                             onClick = { onAddProduct(product) },
+                            color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("pos_product_${product.id}")
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = product.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (product.barcode.isNotBlank()) {
-                                            Text(
-                                                product.barcode,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = InkTertiary
-                                            )
-                                        }
-                                        StatusPill(
-                                            text = "${formatQty(product.stockQty)} ${product.unit}",
-                                            textColor = stockColor,
-                                            backgroundColor = stockBg
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = product.name,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        if (inCartQty > 0) {
-                                            StatusPill(
-                                                text = "×${formatQty(inCartQty)}",
-                                                textColor = BrandTeal,
-                                                backgroundColor = BrandTealContainer
-                                            )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = formatMoney(activePrice, cur),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (product.barcode.isNotBlank() || inCartQty > 0) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (product.barcode.isNotBlank()) {
+                                                    Text(
+                                                        product.barcode,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = InkTertiary
+                                                    )
+                                                }
+                                                if (inCartQty > 0) {
+                                                    StatusPill(
+                                                        text = "In bill ×${formatQty(inCartQty)}",
+                                                        textColor = BrandTeal,
+                                                        backgroundColor = BrandTealContainer
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "+ Add",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                            color = BrandTeal
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = "${formatQty(product.stockQty)} ${product.unit}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = stockColor
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = formatMoney(activePrice, cur),
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontFeatureSettings = "tnum",
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = BrandTeal
-                                    )
-                                    Text(
-                                        text = "+ Tap to add",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = InkTertiary
-                                    )
-                                }
+                                HorizontalDivider(
+                                    color = BorderHairline,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
                             }
                         }
                     }

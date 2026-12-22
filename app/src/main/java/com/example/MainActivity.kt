@@ -242,26 +242,30 @@ private fun AuthenticatedSmartShopApp(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (!useRail) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.navigationBarsPadding()
-                            ) {
-                                navItems.forEachIndexed { idx, (label, filled, outlined) ->
-                                    NavigationBarItem(
-                                        selected = selectedTab == idx,
-                                        onClick = {
-                                            selectedTab = idx
-                                            if (idx == 4) moreRoute = MoreRoute.HUB
-                                        },
-                                        icon = { Icon(if (selectedTab == idx) filled else outlined, contentDescription = label) },
-                                        label = { Text(label, maxLines = 1) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = BrandTeal,
-                                            selectedTextColor = BrandTeal,
-                                            indicatorColor = BrandTealContainer
-                                        ),
-                                        modifier = Modifier.testTag("nav_tab_$idx")
-                                    )
+                            androidx.compose.foundation.layout.Column {
+                                androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.BorderHairline)
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 0.dp,
+                                    modifier = Modifier.navigationBarsPadding()
+                                ) {
+                                    navItems.forEachIndexed { idx, (label, filled, outlined) ->
+                                        NavigationBarItem(
+                                            selected = selectedTab == idx,
+                                            onClick = {
+                                                selectedTab = idx
+                                                if (idx == 4) moreRoute = MoreRoute.HUB
+                                            },
+                                            icon = { Icon(if (selectedTab == idx) filled else outlined, contentDescription = label) },
+                                            label = { Text(label, maxLines = 1) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = BrandTeal,
+                                                selectedTextColor = BrandTeal,
+                                                indicatorColor = BrandTealContainer
+                                            ),
+                                            modifier = Modifier.testTag("nav_tab_$idx")
+                                        )
+                                    }
                                 }
                             }
                         }

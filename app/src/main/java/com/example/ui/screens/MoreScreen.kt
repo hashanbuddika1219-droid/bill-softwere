@@ -113,14 +113,15 @@ fun MoreScreen(
         MoreRoute.SUPER_ADMIN -> SuperAdminScreen(allShopsForAdmin, { onNavigate(MoreRoute.HUB) }, onAdminUpdateSubscription)
         MoreRoute.HUB -> {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+                contentPadding = PaddingValues(vertical = 12.dp)
             ) {
                 item {
-                    Text(strings.navMore, style = MaterialTheme.typography.headlineMedium)
-                    Text("${shop.name} • ${permissions.role.label}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
-                    Spacer(Modifier.height(6.dp))
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(strings.navMore, style = MaterialTheme.typography.headlineMedium)
+                        Text("${shop.name} • ${permissions.role.label}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                    }
+                    androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.BorderHairline)
                 }
                 item { HubMenuItem(Icons.Default.ReceiptLong, strings.invoices, "Reprint, return/refund & cancellations", "hub_invoices") { onNavigate(MoreRoute.INVOICES) } }
                 item { HubMenuItem(Icons.Default.MoneyOff, strings.expenses, "Electricity, rent, salary & transport", "hub_expenses") { onNavigate(MoreRoute.EXPENSES) } }
@@ -135,14 +136,17 @@ fun MoreScreen(
                     item { HubMenuItem(Icons.Default.AdminPanelSettings, strings.superAdminPanel, "Manage registered shops & subscriptions", "hub_admin") { onNavigate(MoreRoute.SUPER_ADMIN) } }
                 }
                 item {
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onSwitchShop, modifier = Modifier.weight(1f)) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(onClick = onSwitchShop, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f)) {
                             Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(strings.switchShop)
                         }
-                        OutlinedButton(onClick = onSignOut, modifier = Modifier.weight(1f).testTag("more_sign_out_button")) {
+                        OutlinedButton(onClick = onSignOut, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).testTag("more_sign_out_button")) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = StatusDanger, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(strings.signOut, color = StatusDanger)
@@ -162,25 +166,35 @@ private fun HubMenuItem(
     tag: String,
     onClick: () -> Unit
 ) {
-    CleanCard(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(tag)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
+    androidx.compose.material3.Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().testTag(tag)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(icon, contentDescription = null, tint = BrandTeal, modifier = Modifier.size(22.dp))
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = BrandTeal, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(subtitle, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = InkSecondary)
             }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
-            }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = InkSecondary)
+            androidx.compose.material3.HorizontalDivider(
+                color = com.example.ui.theme.BorderHairline,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
     }
 }
