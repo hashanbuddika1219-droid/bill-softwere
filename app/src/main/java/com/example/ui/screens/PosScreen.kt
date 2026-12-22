@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -36,6 +45,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -127,6 +137,10 @@ fun PosScreen(
     onOpenScanner: () -> Unit,
     confirmScanMode: Boolean = true,
     onToggleConfirmScanMode: () -> Unit = {},
+    nextBillNumber: Int = 1,
+    isGridMode: Boolean = true,
+    onToggleGridMode: () -> Unit = {},
+    onReceiptShared: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -139,6 +153,7 @@ fun PosScreen(
     var showCartSheet by remember { mutableStateOf(false) }
     var showCheckoutDialog by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
+    var showQuickSaleDialog by remember { mutableStateOf(false) }
     var showHeldDialog by remember { mutableStateOf(false) }
     var editingLineIndex by remember { mutableIntStateOf(-1) }
     var completedInvoice by remember { mutableStateOf<Invoice?>(null) }
@@ -165,9 +180,46 @@ fun PosScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Search + Barcode Scan bar (also accepts external Bluetooth HID scanner Enter key!)
+            // Top Bill #N Header + Search + Barcode Scan bar
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Bill #$nextBillNumber",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showManualDialog = true },
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("pos_add_item_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Item", maxLines = 1)
+                            }
+                            IconButton(
+                                onClick = onToggleGridMode,
+                                modifier = Modifier.testTag("pos_toggle_view_mode_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isGridMode) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                                    contentDescription = if (isGridMode) "Switch to list view" else "Switch to grid view",
+                                    tint = BrandTeal
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = searchQuery,
@@ -239,9 +291,9 @@ fun PosScreen(
                         }
                         item {
                             CleanPillChip(
-                                label = "+ Manual",
+                                label = "Quick Sale",
                                 selected = false,
-                                onClick = { showManualDialog = true }
+                                onClick = { showQuickSaleDialog = true }
                             )
                         }
                         item {
@@ -267,111 +319,158 @@ fun PosScreen(
             }
             HorizontalDivider(color = BorderHairline)
 
-            // Product List
-            if (filteredProducts.isEmpty()) {
-                EmptyStatePanel(
-                    icon = Icons.Default.ShoppingCart,
-                    title = strings.noData,
-                    subtitle = "Add products in Inventory or scan a barcode to start billing.",
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).background(MaterialTheme.colorScheme.surface),
-                    contentPadding = PaddingValues(bottom = 96.dp)
-                ) {
-                    items(filteredProducts, key = { it.id }) { product ->
-                        val activePrice = if (cart.useWholesalePrice && product.wholesalePrice > 0.0) {
-                            product.wholesalePrice
-                        } else product.sellingPrice
-                        val inCartQty = cart.items.firstOrNull { it.productId == product.id }?.qty ?: 0.0
-                        val stockColor = when {
-                            product.stockQty <= 0 -> StatusDanger
-                            product.stockQty <= product.minStock -> StatusWarning
-                            else -> InkSecondary
+            // Animated Grid / List Product Picker with Quick Sale tile
+            AnimatedContent(
+                targetState = isGridMode,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                modifier = Modifier.weight(1f),
+                label = "pos_view_mode"
+            ) { gridMode ->
+                if (gridMode) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 12.dp,
+                            bottom = 104.dp
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item(key = "quick_sale_tile") {
+                            QuickSaleGridTile(onClick = { showQuickSaleDialog = true })
                         }
-                        Surface(
-                            onClick = {
-                                if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(product.unit)) {
-                                    pickingProduct = product
-                                } else {
-                                    onAddProduct(product)
+                        gridItems(filteredProducts, key = { it.id }) { product ->
+                            val activePrice = if (cart.useWholesalePrice && product.wholesalePrice > 0.0) {
+                                product.wholesalePrice
+                            } else product.sellingPrice
+                            val inCartQty = cart.items.firstOrNull { it.productId == product.id }?.qty ?: 0.0
+                            PosProductGridCard(
+                                product = product,
+                                price = activePrice,
+                                currency = cur,
+                                inCartQty = inCartQty,
+                                onClick = {
+                                    if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(product.unit)) {
+                                        pickingProduct = product
+                                    } else {
+                                        onAddProduct(product)
+                                    }
                                 }
-                            },
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pos_product_${product.id}")
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(product.unit)
-                                    val isMeasured = com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(cleanUnit)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = product.name,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = "${formatMoney(activePrice, cur)} / $cleanUnit",
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontFeatureSettings = "tnum",
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (product.barcode.isNotBlank() || inCartQty > 0) {
+                            )
+                        }
+                    }
+                } else if (filteredProducts.isEmpty()) {
+                    EmptyStatePanel(
+                        icon = Icons.Default.ShoppingCart,
+                        title = strings.noData,
+                        subtitle = "Add products in Inventory or tap Quick Sale to start billing.",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface),
+                        contentPadding = PaddingValues(bottom = 104.dp)
+                    ) {
+                        items(filteredProducts, key = { it.id }) { product ->
+                            val activePrice = if (cart.useWholesalePrice && product.wholesalePrice > 0.0) {
+                                product.wholesalePrice
+                            } else product.sellingPrice
+                            val inCartQty = cart.items.firstOrNull { it.productId == product.id }?.qty ?: 0.0
+                            val stockColor = when {
+                                product.stockQty <= 0 -> StatusDanger
+                                product.stockQty <= product.minStock -> StatusWarning
+                                else -> InkSecondary
+                            }
+                            Surface(
+                                onClick = {
+                                    if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(product.unit)) {
+                                        pickingProduct = product
+                                    } else {
+                                        onAddProduct(product)
+                                    }
+                                },
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pos_product_${product.id}")
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(product.unit)
+                                        val isMeasured = com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(cleanUnit)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = product.name,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                             Spacer(Modifier.height(4.dp))
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                if (product.barcode.isNotBlank()) {
-                                                    Text(
-                                                        product.barcode,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = InkTertiary
-                                                    )
-                                                }
-                                                if (inCartQty > 0) {
-                                                    StatusPill(
-                                                        text = "In bill • ${formatQty(inCartQty)} $cleanUnit",
-                                                        textColor = BrandTeal,
-                                                        backgroundColor = BrandTealContainer
-                                                    )
+                                            Text(
+                                                text = "${formatMoney(activePrice, cur)} / $cleanUnit",
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFeatureSettings = "tnum",
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (product.barcode.isNotBlank() || inCartQty > 0) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    if (product.barcode.isNotBlank()) {
+                                                        Text(
+                                                            product.barcode,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = InkTertiary
+                                                        )
+                                                    }
+                                                    if (inCartQty > 0) {
+                                                        StatusPill(
+                                                            text = "In bill • ${formatQty(inCartQty)} $cleanUnit",
+                                                            textColor = BrandTeal,
+                                                            backgroundColor = BrandTealContainer
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = if (isMeasured) "Select $cleanUnit" else "+ Add",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                                color = BrandTeal
+                                            )
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                text = "${formatQty(product.stockQty)} $cleanUnit",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                color = stockColor
+                                            )
+                                        }
                                     }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = if (isMeasured) "Select $cleanUnit" else "+ Add",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                            color = BrandTeal
-                                        )
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            text = "${formatQty(product.stockQty)} $cleanUnit",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                            color = stockColor
-                                        )
-                                    }
+                                    HorizontalDivider(
+                                        color = BorderHairline,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
                                 }
-                                HorizontalDivider(
-                                    color = BorderHairline,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
                             }
                         }
                     }
@@ -625,6 +724,19 @@ fun PosScreen(
         )
     }
 
+    // Quick Sale (type a price) Dialog
+    if (showQuickSaleDialog) {
+        QuickSaleDialog(
+            currency = cur,
+            onDismiss = { showQuickSaleDialog = false },
+            onAdd = { label, price ->
+                onAddManualItem(label, price, 1.0, "pcs")
+                showQuickSaleDialog = false
+                onNotify("Added $label • ${formatMoney(price, cur)}")
+            }
+        )
+    }
+
     // Manual Item Entry Dialog
     if (showManualDialog) {
         var name by remember { mutableStateOf("") }
@@ -784,7 +896,10 @@ fun PosScreen(
                                     shop.printerAddress,
                                     shop.printerPort.toInt(),
                                     bytes
-                                ).onSuccess { onNotify("Receipt sent to printer") }
+                                ).onSuccess {
+                                    onReceiptShared()
+                                    onNotify("Receipt sent to printer")
+                                }
                                     .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
                             }
                         },
@@ -797,6 +912,7 @@ fun PosScreen(
                     OutlinedButton(
                         onClick = {
                             ReportExporter.exportInvoicePdf(context, shop, inv)
+                                .onSuccess { onReceiptShared() }
                                 .onFailure { onNotify(it.localizedMessage ?: "PDF failed") }
                         },
                         modifier = Modifier.fillMaxWidth()

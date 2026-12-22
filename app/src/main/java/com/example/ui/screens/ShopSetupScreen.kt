@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddBusiness
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +64,7 @@ fun ShopSetupScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onSelectShop: (String) -> Unit,
     onCreateShop: (name: String, type: BusinessType, address: String, phone: String, currency: String) -> Unit,
+    onRefresh: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -90,8 +92,13 @@ fun ShopSetupScreen(
                         Text(strings.setupShopTitle, style = MaterialTheme.typography.headlineMedium)
                         Text(userEmail, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
                     }
-                    IconButton(onClick = onSignOut, modifier = Modifier.testTag("setup_sign_out_button")) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = strings.signOut)
+                    Row {
+                        IconButton(onClick = onRefresh, modifier = Modifier.testTag("setup_refresh_button")) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh shops")
+                        }
+                        IconButton(onClick = onSignOut, modifier = Modifier.testTag("setup_sign_out_button")) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = strings.signOut)
+                        }
                     }
                 }
 

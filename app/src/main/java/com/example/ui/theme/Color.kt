@@ -24,3 +24,11 @@ val StatusWarning = Color(0xFFB45309)
 val StatusWarningBg = Color(0xFFFEF3C7)
 val StatusDanger = Color(0xFFB91C1C)
 val StatusDangerBg = Color(0xFFFEE2E2)
+
+// Dashboard Hero & Primary Action tokens
+val ActionGreen = Color(0xFF22C55E)
+val ActionGreenDark = Color(0xFF15803D)
+val HeroBlueStart = Color(0xFF0B256B)
+val HeroBlueEnd = Color(0xFF0057B8)
+val HeroBlueTrack = Color(0xFF93C5FD)
+

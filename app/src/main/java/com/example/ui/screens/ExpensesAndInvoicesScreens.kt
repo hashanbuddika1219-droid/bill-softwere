@@ -105,11 +105,12 @@ fun ExpensesScreen(
     permissions: StaffPermissions,
     onBack: () -> Unit,
     onAddExpense: (ExpenseCategory, String, Double, String) -> Unit,
-    onDeleteExpense: (String) -> Unit
+    onDeleteExpense: (String) -> Unit,
+    autoOpenAdd: Boolean = false
 ) {
     val strings = LocalAppStrings.current
     val cur = shop.currency
-    var showAdd by remember { mutableStateOf(false) }
+    var showAdd by remember(autoOpenAdd) { mutableStateOf(autoOpenAdd) }
 
     val startToday = remember {
         Calendar.getInstance().apply {

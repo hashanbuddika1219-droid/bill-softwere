@@ -114,7 +114,9 @@ fun InventoryScreen(
     onDeleteProduct: (Product) -> Unit,
     onAdjustStock: (Product, Double, String) -> Unit,
     onOpenScannerForBarcode: ((String) -> Unit) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    autoOpenAddProduct: Boolean = false,
+    onConsumeAutoOpenAdd: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -136,6 +138,15 @@ fun InventoryScreen(
             editorInitialBarcode = prefillNewBarcode
             showEditor = true
             onConsumePrefillBarcode()
+        }
+    }
+
+    LaunchedEffect(autoOpenAddProduct) {
+        if (autoOpenAddProduct) {
+            editorProduct = null
+            editorInitialBarcode = ""
+            showEditor = true
+            onConsumeAutoOpenAdd()
         }
     }
 

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -104,14 +105,17 @@ fun PartiesScreen(
     onConfirmPurchase: (Supplier, List<BillLineItem>, Double, Double, Double, String) -> Unit,
     onPayPurchaseBalance: (Purchase, Double, String) -> Unit = { _, _, _ -> },
     onReturnPurchase: (Purchase, String) -> Unit = { _, _ -> },
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    initialTab: Int = 0,
+    autoOpenNewPurchase: Boolean = false,
+    onBack: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cur = shop.currency
 
-    var tab by remember { mutableIntStateOf(0) } // 0=Customers, 1=Suppliers, 2=Purchases
+    var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0=Customers, 1=Suppliers, 2=Purchases
     var searchQuery by remember { mutableStateOf("") }
     var onlyDue by remember { mutableStateOf(false) }
 
@@ -127,7 +131,7 @@ fun PartiesScreen(
     var payingSupplier by remember { mutableStateOf<Supplier?>(null) }
     var statementSupplier by remember { mutableStateOf<Supplier?>(null) }
 
-    var showPurchaseDialog by remember { mutableStateOf(false) }
+    var showPurchaseDialog by remember(autoOpenNewPurchase) { mutableStateOf(autoOpenNewPurchase) }
     var viewingPurchase by remember { mutableStateOf<Purchase?>(null) }
     var payingPurchase by remember { mutableStateOf<Purchase?>(null) }
 
@@ -189,7 +193,25 @@ fun PartiesScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(strings.navParties, style = MaterialTheme.typography.headlineMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back"
+                                )
+                            }
+                        }
+                        Text(
+                            text = when {
+                                onBack != null && tab == 0 -> strings.customers
+                                onBack != null && tab == 1 -> strings.suppliers
+                                onBack != null && tab == 2 -> "Purchase Bills"
+                                else -> strings.navParties
+                            },
+                            style = MaterialTheme.typography.headlineMedium
+                        )
+                    }
                     val summaryLabel = when (tab) {
                         0 -> "Receivable: ${formatMoney(totalCustomerDue, cur)}"
                         1 -> "Payable: ${formatMoney(totalSupplierDue, cur)}"

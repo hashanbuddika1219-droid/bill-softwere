@@ -65,18 +65,34 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
 data class DailySalePoint(val label: String, val amount: Double)
 
+sealed class ShopsLoadState {
+    data object Loading : ShopsLoadState()
+    data class Loaded(val shops: List<Shop>) : ShopsLoadState()
+    data class Error(val message: String) : ShopsLoadState()
+}
+
 data class DashboardMetrics(
     val todaySales: Double = 0.0,
     val todayProfit: Double = 0.0,
+    val todayNetProfit: Double = 0.0,
     val todayExpenses: Double = 0.0,
+    val todayBillCount: Int = 0,
+    val todayCashSales: Double = 0.0,
+    val todayCardSales: Double = 0.0,
+    val todayBankSales: Double = 0.0,
+    val todayCreditSales: Double = 0.0,
     val totalInvoices: Int = 0,
     val totalProducts: Int = 0,
     val stockValue: Double = 0.0,
@@ -150,12 +166,47 @@ class SmartShopViewModel(
     private val _confirmScanMode = MutableStateFlow(true)
     val confirmScanMode: StateFlow<Boolean> = _confirmScanMode.asStateFlow()
 
+    private val _shopsRetryTrigger = MutableStateFlow(0)
+
     val language: StateFlow<AppLanguage> = preferences.languageFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppLanguage.ENGLISH)
 
-    val myShops: StateFlow<List<Shop>> = repository.observeMyShops()
-        .safeCatchList("myShops")
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val posGridMode: StateFlow<Boolean> = preferences.posGridModeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+
+    val shopsLoadState: StateFlow<ShopsLoadState> = _shopsRetryTrigger
+        .flatMapLatest {
+            repository.observeMyShops()
+                .map<List<Shop>, ShopsLoadState> { ShopsLoadState.Loaded(it) }
+                .retryWhen { cause, attempt ->
+                    val fsError = generateSequence(cause) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && cause is CancellationException) return@retryWhen false
+                    if (attempt < 2) {
+                        delay(700L * (attempt + 1))
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .onStart { emit(ShopsLoadState.Loading) }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val msg = (fsError ?: error).message ?: "Could not load your shops"
+                    Log.w("SmartShopVM", "Stream error [myShops]: $msg", fsError ?: error)
+                    _shopsError.value = msg
+                    emit(ShopsLoadState.Error(msg))
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ShopsLoadState.Loading)
+
+    val myShops: StateFlow<List<Shop>> = shopsLoadState
+        .map { state -> if (state is ShopsLoadState.Loaded) state.shops else emptyList() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val adminAllShops: StateFlow<List<Shop>> = (if (isSuperAdmin) repository.observeAllShopsForAdmin() else flowOf(emptyList()))
         .safeCatchList("adminAllShops")
@@ -172,7 +223,19 @@ class SmartShopViewModel(
 
     val activeShop: StateFlow<Shop?> = combine(myShops, _activeShopId) { list, chosen ->
         list.firstOrNull { it.id == chosen } ?: list.firstOrNull()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val hideGetStarted: StateFlow<Boolean> = activeShop
+        .flatMapLatest { shop ->
+            if (shop == null) flowOf(false) else preferences.hideGetStartedFlow(shop.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val receiptShared: StateFlow<Boolean> = activeShop
+        .flatMapLatest { shop ->
+            if (shop == null) flowOf(false) else preferences.receiptSharedFlow(shop.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
     val products: StateFlow<List<Product>> = shopStream { repository.observeProducts(it) }
     val stockMovements: StateFlow<List<StockMovement>> = shopStream { repository.observeStockMovements(it) }
@@ -275,6 +338,25 @@ class SmartShopViewModel(
         Log.w("SmartShopVM", "Stream error [$tag]: $msg", fsError ?: error)
         _shopsError.value = msg
         emit(emptyList())
+    }
+
+    fun retryLoadShops() {
+        _shopsError.value = null
+        _shopsRetryTrigger.value += 1
+    }
+
+    fun setPosGridMode(isGrid: Boolean) {
+        viewModelScope.launch { preferences.setPosGridMode(isGrid) }
+    }
+
+    fun setHideGetStarted(hidden: Boolean) {
+        val shopId = activeShop.value?.id ?: return
+        viewModelScope.launch { preferences.setHideGetStarted(shopId, hidden) }
+    }
+
+    fun markReceiptShared() {
+        val shopId = activeShop.value?.id ?: return
+        viewModelScope.launch { preferences.setReceiptShared(shopId, true) }
     }
 
     fun setLanguage(lang: AppLanguage) {
@@ -926,11 +1008,19 @@ class SmartShopViewModel(
             DailySalePoint(dayLabels[calStart.get(Calendar.DAY_OF_WEEK) - 1], daySum)
         }
 
+        val todayGrossProfit = todayInvs.sumOf { it.profit }
+        val todayExpTotal = todayExps.sumOf { it.amount }
         val thirtyDaysAhead = now.timeInMillis + 30L * 86_400_000L
         return DashboardMetrics(
             todaySales = todayInvs.sumOf { it.grandTotal },
-            todayProfit = todayInvs.sumOf { it.profit },
-            todayExpenses = todayExps.sumOf { it.amount },
+            todayProfit = todayGrossProfit,
+            todayNetProfit = todayGrossProfit - todayExpTotal,
+            todayExpenses = todayExpTotal,
+            todayBillCount = todayInvs.size,
+            todayCashSales = todayInvs.sumOf { (it.cashPaid - it.changeAmount).coerceAtLeast(0.0) },
+            todayCardSales = todayInvs.sumOf { it.cardPaid },
+            todayBankSales = todayInvs.sumOf { it.bankPaid },
+            todayCreditSales = todayInvs.sumOf { it.creditAmount },
             totalInvoices = activeInvoices.size,
             totalProducts = prods.size,
             stockValue = prods.sumOf { it.stockQty.coerceAtLeast(0.0) * it.purchasePrice },
