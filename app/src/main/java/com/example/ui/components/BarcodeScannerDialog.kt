@@ -78,7 +78,8 @@ import java.util.concurrent.Executors
 fun BarcodeScannerDialog(
     onDismiss: () -> Unit,
     onBarcodeDetected: (String) -> Unit,
-    continuousMode: Boolean = false
+    continuousMode: Boolean = false,
+    paused: Boolean = false
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -95,7 +96,49 @@ fun BarcodeScannerDialog(
     var cameraError by remember { mutableStateOf<String?>(null) }
     var lastScanned by remember { mutableStateOf("") }
     var lastScanTime by remember { mutableLongStateOf(0L) }
+    var scanFlashActive by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+
+    val toneGenerator = remember {
+        try {
+            android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 100)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun triggerScanFeedback() {
+        try {
+            toneGenerator?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 130)
+        } catch (_: Exception) {
+        }
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(android.os.VibratorManager::class.java)
+                vm?.defaultVibrator?.vibrate(
+                    android.os.VibrationEffect.createOneShot(90L, android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    v?.vibrate(android.os.VibrationEffect.createOneShot(90L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v?.vibrate(90L)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        scanFlashActive = true
+    }
+
+    LaunchedEffect(scanFlashActive) {
+        if (scanFlashActive) {
+            kotlinx.coroutines.delay(550L)
+            scanFlashActive = false
+        }
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -135,13 +178,14 @@ fun BarcodeScannerDialog(
     DisposableEffect(Unit) {
         onDispose {
             try { scanner.close() } catch (_: Exception) {}
+            try { toneGenerator?.release() } catch (_: Exception) {}
             analyzerExecutor.shutdown()
         }
     }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
     ) {
         Surface(
             modifier = Modifier
@@ -216,11 +260,12 @@ fun BarcodeScannerDialog(
                                                 scanner.process(inputImage)
                                                     .addOnSuccessListener { barcodes ->
                                                         val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                                        if (value != null) {
+                                                        if (value != null && !paused) {
                                                             val now = System.currentTimeMillis()
-                                                            if (value != lastScanned || now - lastScanTime > 1500L) {
+                                                            if (value != lastScanned || now - lastScanTime > 1800L) {
                                                                 lastScanned = value
                                                                 lastScanTime = now
+                                                                triggerScanFeedback()
                                                                 onBarcodeDetected(value)
                                                                 if (!continuousMode) {
                                                                     onDismiss()
@@ -250,14 +295,14 @@ fun BarcodeScannerDialog(
                             }
                         )
 
-                        // Reticle overlay
-                        val accent = MaterialTheme.colorScheme.primary
+                        // Reticle overlay (flashes bright green on successful scan!)
+                        val accent = if (scanFlashActive) Color(0xFF16A34A) else MaterialTheme.colorScheme.primary
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         ) {
-                            drawRect(color = Color.Black.copy(alpha = 0.45f))
+                            drawRect(color = Color.Black.copy(alpha = if (scanFlashActive) 0.30f else 0.45f))
                             val boxW = size.width * 0.78f
                             val boxH = (size.height * 0.34f).coerceAtLeast(150f)
                             val left = (size.width - boxW) / 2f
@@ -274,18 +319,33 @@ fun BarcodeScannerDialog(
                                 topLeft = Offset(left, top),
                                 size = ComposeSize(boxW, boxH),
                                 cornerRadius = CornerRadius(18f, 18f),
-                                style = Stroke(width = 4f)
+                                style = Stroke(width = if (scanFlashActive) 8f else 4f)
                             )
                             val rect = Rect(left, top, left + boxW, top + boxH)
                             drawLine(
                                 color = accent,
                                 start = Offset(rect.left + 16f, rect.center.y),
                                 end = Offset(rect.right - 16f, rect.center.y),
-                                strokeWidth = 3f
+                                strokeWidth = if (scanFlashActive) 5f else 3f
                             )
                         }
 
-                        if (lastScanned.isNotBlank() && continuousMode) {
+                        if (scanFlashActive && lastScanned.isNotBlank()) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(16.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF16A34A)
+                            ) {
+                                Text(
+                                    text = "✓ Scanned: $lastScanned",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                )
+                            }
+                        } else if (lastScanned.isNotBlank() && continuousMode) {
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -339,6 +399,7 @@ fun BarcodeScannerDialog(
                             keyboardActions = KeyboardActions(onDone = {
                                 val code = manualBarcode.trim()
                                 if (code.isNotEmpty()) {
+                                    triggerScanFeedback()
                                     onBarcodeDetected(code)
                                     manualBarcode = ""
                                     if (!continuousMode) onDismiss()
@@ -353,6 +414,7 @@ fun BarcodeScannerDialog(
                             onClick = {
                                 val code = manualBarcode.trim()
                                 if (code.isNotEmpty()) {
+                                    triggerScanFeedback()
                                     onBarcodeDetected(code)
                                     manualBarcode = ""
                                     if (!continuousMode) onDismiss()

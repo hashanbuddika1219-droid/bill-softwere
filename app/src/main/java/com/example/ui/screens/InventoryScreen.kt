@@ -374,6 +374,7 @@ fun InventoryScreen(
             currency = cur,
             existing = editorProduct,
             initialBarcode = editorInitialBarcode,
+            existingProducts = products,
             onScanBarcode = { onPicked -> onOpenScannerForBarcode(onPicked) },
             onDismiss = { showEditor = false },
             onSave = { name, barcode, sku, cat, brand, cost, sell, wholesale, stock, minS, maxS, unit, variant, batch, expMs, sup, img ->
@@ -388,6 +389,7 @@ fun InventoryScreen(
         var reason by remember { mutableStateOf("Physical count adjustment") }
         AlertDialog(
             onDismissRequest = { adjustTarget = null },
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
             title = { Text("${strings.adjustStock}: ${p.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -485,6 +487,7 @@ private fun ProductEditorDialog(
     currency: String,
     existing: Product?,
     initialBarcode: String,
+    existingProducts: List<Product>,
     onScanBarcode: ((String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (
@@ -521,8 +524,19 @@ private fun ProductEditorDialog(
         if (uri != null) imageUri = uri.toString()
     }
 
+    val duplicateBarcode = barcode.isNotBlank() && existingProducts.any {
+        it.id != existing?.id && it.barcode.equals(barcode.trim(), ignoreCase = true)
+    }
+    val costVal = cost.toDoubleOrNull() ?: 0.0
+    val sellVal = sell.toDoubleOrNull() ?: 0.0
+    val marginPct = if (sellVal > 0 && costVal > 0) ((sellVal - costVal) / sellVal) * 100.0 else null
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnClickOutside = false,
+            dismissOnBackPress = false
+        ),
         title = { Text(if (existing == null) strings.addProduct else strings.edit) },
         text = {
             Column(
@@ -531,7 +545,15 @@ private fun ProductEditorDialog(
             ) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("${strings.productName}*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text(strings.barcode) }, singleLine = true, modifier = Modifier.weight(1f).testTag("product_barcode_input"))
+                    OutlinedTextField(
+                        value = barcode,
+                        onValueChange = { barcode = it },
+                        label = { Text(strings.barcode) },
+                        isError = duplicateBarcode,
+                        supportingText = if (duplicateBarcode) { { Text("Another product already uses this barcode") } } else null,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("product_barcode_input")
+                    )
                     IconButton(onClick = { onScanBarcode { code -> barcode = code } }) {
                         Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode)
                     }
@@ -547,6 +569,13 @@ private fun ProductEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = cost, onValueChange = { cost = it }, label = { Text("${strings.purchasePrice} ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = sell, onValueChange = { sell = it }, label = { Text("${strings.sellingPrice} ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f).testTag("product_sell_input"))
+                }
+                if (marginPct != null) {
+                    Text(
+                        text = if (sellVal < costVal) "⚠ Selling below cost price (${"%.1f".format(marginPct)}%)" else "Profit margin: ${"%.1f".format(marginPct)}% (${formatMoney(sellVal - costVal, currency)} / $unit)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (sellVal < costVal) StatusDanger else StatusSuccess
+                    )
                 }
                 OutlinedTextField(value = wholesale, onValueChange = { wholesale = it }, label = { Text("${strings.wholesalePrice} ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

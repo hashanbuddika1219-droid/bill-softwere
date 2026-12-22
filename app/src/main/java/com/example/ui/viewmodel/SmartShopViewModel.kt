@@ -140,6 +140,12 @@ class SmartShopViewModel(
     private val _unknownBarcodePrompt = MutableStateFlow<String?>(null)
     val unknownBarcodePrompt: StateFlow<String?> = _unknownBarcodePrompt.asStateFlow()
 
+    private val _scannedProductPrompt = MutableStateFlow<Product?>(null)
+    val scannedProductPrompt: StateFlow<Product?> = _scannedProductPrompt.asStateFlow()
+
+    private val _confirmScanMode = MutableStateFlow(true)
+    val confirmScanMode: StateFlow<Boolean> = _confirmScanMode.asStateFlow()
+
     val language: StateFlow<AppLanguage> = preferences.languageFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppLanguage.ENGLISH)
 
@@ -380,19 +386,41 @@ class SmartShopViewModel(
         _unknownBarcodePrompt.value = null
     }
 
-    fun addProductToCart(product: Product) {
+    fun clearScannedProductPrompt() {
+        _scannedProductPrompt.value = null
+    }
+
+    fun toggleConfirmScanMode() {
+        _confirmScanMode.value = !_confirmScanMode.value
+    }
+
+    fun addProductToCartWithOptions(
+        product: Product,
+        qtyToAdd: Double,
+        discountAmount: Double,
+        unitPriceOverride: Double? = null
+    ) {
+        val safeQty = qtyToAdd.coerceAtLeast(0.01)
+        val safeDisc = discountAmount.coerceAtLeast(0.0)
         _cart.updateValue { current ->
-            val price = if (current.useWholesalePrice && product.wholesalePrice > 0.0) {
+            val defaultPrice = if (current.useWholesalePrice && product.wholesalePrice > 0.0) {
                 product.wholesalePrice
             } else {
                 product.sellingPrice
             }
+            val finalPrice = (unitPriceOverride ?: defaultPrice).coerceAtLeast(0.0)
             val existingIdx = current.items.indexOfFirst { it.productId == product.id }
             val updated = if (existingIdx >= 0) {
                 current.items.mapIndexed { idx, line ->
                     if (idx == existingIdx) {
-                        val newQty = line.qty + 1.0
-                        line.copy(qty = newQty, total = (newQty * line.unitPrice - line.discount).coerceAtLeast(0.0))
+                        val newQty = line.qty + safeQty
+                        val newDisc = line.discount + safeDisc
+                        line.copy(
+                            qty = newQty,
+                            unitPrice = finalPrice,
+                            discount = newDisc,
+                            total = (newQty * finalPrice - newDisc).coerceAtLeast(0.0)
+                        )
                     } else line
                 }
             } else {
@@ -401,15 +429,20 @@ class SmartShopViewModel(
                     name = product.name,
                     barcode = product.barcode,
                     unit = product.unit,
-                    qty = 1.0,
+                    qty = safeQty,
                     purchasePrice = product.purchasePrice,
-                    unitPrice = price,
-                    discount = 0.0,
-                    total = price
+                    unitPrice = finalPrice,
+                    discount = safeDisc,
+                    total = (safeQty * finalPrice - safeDisc).coerceAtLeast(0.0)
                 )
             }
             current.copy(items = updated)
         }
+        _messages.tryEmit("Added: ${product.name} ×${"%.2f".format(safeQty).trimEnd('0').trimEnd('.')}")
+    }
+
+    fun addProductToCart(product: Product) {
+        addProductToCartWithOptions(product, qtyToAdd = 1.0, discountAmount = 0.0)
     }
 
     fun addManualCartItem(name: String, unitPrice: Double, qty: Double) {
@@ -438,8 +471,11 @@ class SmartShopViewModel(
             it.barcode.equals(clean, ignoreCase = true) || it.sku.equals(clean, ignoreCase = true)
         }
         if (match != null) {
-            addProductToCart(match)
-            _messages.tryEmit("+1 ${match.name}")
+            if (_confirmScanMode.value) {
+                _scannedProductPrompt.value = match
+            } else {
+                addProductToCart(match)
+            }
         } else {
             _unknownBarcodePrompt.value = clean
         }

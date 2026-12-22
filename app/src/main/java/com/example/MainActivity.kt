@@ -68,6 +68,7 @@ import com.example.localization.AppLanguage
 import com.example.localization.LocalAppStrings
 import com.example.localization.stringsFor
 import com.example.ui.components.BarcodeScannerDialog
+import com.example.ui.components.ScannedProductConfirmDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.InventoryScreen
@@ -181,6 +182,8 @@ private fun AuthenticatedSmartShopApp(
     val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
     val cart by viewModel.cart.collectAsStateWithLifecycle()
     val unknownBarcode by viewModel.unknownBarcodePrompt.collectAsStateWithLifecycle()
+    val scannedProduct by viewModel.scannedProductPrompt.collectAsStateWithLifecycle()
+    val confirmScanMode by viewModel.confirmScanMode.collectAsStateWithLifecycle()
     val releaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
 
@@ -338,6 +341,8 @@ private fun AuthenticatedSmartShopApp(
                                         scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
                                         showScanner = true
                                     },
+                                    confirmScanMode = confirmScanMode,
+                                    onToggleConfirmScanMode = viewModel::toggleConfirmScanMode,
                                     onNotify = ::notify
                                 )
 
@@ -422,7 +427,34 @@ private fun AuthenticatedSmartShopApp(
                 onBarcodeDetected = { code ->
                     scannerCallback?.invoke(code)
                 },
-                continuousMode = (selectedTab == 1)
+                continuousMode = (selectedTab == 1),
+                paused = (scannedProduct != null || unknownBarcode != null)
+            )
+        }
+
+        scannedProduct?.let { prod ->
+            ScannedProductConfirmDialog(
+                product = prod,
+                currency = activeShop?.currency ?: "LKR",
+                useWholesalePrice = cart.useWholesalePrice,
+                canOverridePrice = permissions.canOverridePrice,
+                showScanNext = true,
+                onCancel = { viewModel.clearScannedProductPrompt() },
+                onAdd = { qty, disc, priceOverride, scanNext ->
+                    viewModel.addProductToCartWithOptions(
+                        product = prod,
+                        qtyToAdd = qty,
+                        discountAmount = disc,
+                        unitPriceOverride = priceOverride
+                    )
+                    viewModel.clearScannedProductPrompt()
+                    if (scanNext) {
+                        scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
+                        showScanner = true
+                    } else {
+                        showScanner = false
+                    }
+                }
             )
         }
 

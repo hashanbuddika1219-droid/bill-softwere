@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.BillLineItem
 import com.example.data.Customer
 import com.example.data.LedgerEntry
@@ -297,6 +298,7 @@ fun PartiesScreen(
         var limit by remember { mutableStateOf(editingCustomer?.creditLimit?.toString() ?: "50000") }
         AlertDialog(
             onDismissRequest = { showCustomerDialog = false },
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text(strings.addCustomer) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -322,6 +324,7 @@ fun PartiesScreen(
         var addr by remember { mutableStateOf(editingSupplier?.address ?: "") }
         AlertDialog(
             onDismissRequest = { showSupplierDialog = false },
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text(strings.addSupplier) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -456,6 +459,7 @@ private fun DebtPaymentDialog(
     var notes by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -512,6 +516,7 @@ private fun NewPurchaseDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(strings.newPurchase) },
         text = {
             Column(

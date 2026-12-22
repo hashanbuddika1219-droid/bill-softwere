@@ -204,6 +204,7 @@ fun ExpensesScreen(
         var notes by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAdd = false },
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
             title = { Text(strings.addExpense) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -352,6 +353,7 @@ fun InvoicesScreen(
         var reason by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { actionTarget = null },
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
             title = { Text(if (asReturn) "${strings.returnRefund} ${inv.invoiceNumber}" else "${strings.cancelBill} ${inv.invoiceNumber}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

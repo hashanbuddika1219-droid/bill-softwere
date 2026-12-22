@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.BillLineItem
 import com.example.data.Customer
 import com.example.data.HeldBill
@@ -122,6 +123,8 @@ fun PosScreen(
     onClearCart: () -> Unit,
     onCompleteSale: (PaymentMethod, Double, Double, Double, String, (Invoice) -> Unit) -> Unit,
     onOpenScanner: () -> Unit,
+    confirmScanMode: Boolean = true,
+    onToggleConfirmScanMode: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -207,26 +210,40 @@ fun PosScreen(
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    Row(
+                    LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CleanPillChip(
-                            label = if (cart.useWholesalePrice) "Wholesale" else "Retail",
-                            selected = cart.useWholesalePrice,
-                            onClick = onToggleWholesale
-                        )
-                        CleanPillChip(
-                            label = "+ Manual",
-                            selected = false,
-                            onClick = { showManualDialog = true }
-                        )
-                        CleanPillChip(
-                            label = "${strings.heldBills} (${heldBills.size})",
-                            selected = heldBills.isNotEmpty(),
-                            onClick = { showHeldDialog = true }
-                        )
+                        item {
+                            CleanPillChip(
+                                label = if (confirmScanMode) "Scan: Ask Qty" else "Scan: Fast +1",
+                                selected = confirmScanMode,
+                                onClick = onToggleConfirmScanMode,
+                                modifier = Modifier.testTag("pos_scan_mode_chip")
+                            )
+                        }
+                        item {
+                            CleanPillChip(
+                                label = if (cart.useWholesalePrice) "Wholesale" else "Retail",
+                                selected = cart.useWholesalePrice,
+                                onClick = onToggleWholesale
+                            )
+                        }
+                        item {
+                            CleanPillChip(
+                                label = "+ Manual",
+                                selected = false,
+                                onClick = { showManualDialog = true }
+                            )
+                        }
+                        item {
+                            CleanPillChip(
+                                label = "${strings.heldBills} (${heldBills.size})",
+                                selected = heldBills.isNotEmpty(),
+                                onClick = { showHeldDialog = true }
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(8.dp))
@@ -578,6 +595,7 @@ fun PosScreen(
         var qty by remember { mutableStateOf("1") }
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text("Add Manual Item") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -746,6 +764,7 @@ private fun EditCartLineDialog(
     var discount by remember { mutableStateOf(if (line.discount > 0) line.discount.toString() else "") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(line.name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -802,6 +821,7 @@ private fun CheckoutPaymentDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("${strings.checkout} • ${formatMoney(total, currency)}") },
         text = {
             Column(
@@ -845,6 +865,25 @@ private fun CheckoutPaymentDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("checkout_cash_input")
                     )
+                    val quickCashOptions = remember(total) {
+                        listOf(
+                            "Exact" to total,
+                            "500" to 500.0,
+                            "1000" to 1000.0,
+                            "2000" to 2000.0,
+                            "5000" to 5000.0
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(quickCashOptions) { (label, value) ->
+                            val isSelected = kotlin.math.abs((cashStr.toDoubleOrNull() ?: -1.0) - value) < 0.01
+                            CleanPillChip(
+                                label = label,
+                                selected = isSelected,
+                                onClick = { cashStr = "%.2f".format(value) }
+                            )
+                        }
+                    }
                 }
                 if (method == PaymentMethod.CARD || method == PaymentMethod.SPLIT) {
                     OutlinedTextField(

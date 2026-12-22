@@ -198,6 +198,7 @@ fun CreateShopDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         title = { Text(strings.createShop) },
         text = {
             Column(

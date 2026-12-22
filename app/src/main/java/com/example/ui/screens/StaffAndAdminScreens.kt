@@ -175,6 +175,7 @@ fun StaffAndAuditScreen(
 
         AlertDialog(
             onDismissRequest = { showStaffDialog = false },
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
             title = { Text("Add Staff Member") },
             text = {
                 Column(
