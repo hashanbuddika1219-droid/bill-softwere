@@ -181,6 +181,8 @@ private fun AuthenticatedSmartShopApp(
     val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
     val cart by viewModel.cart.collectAsStateWithLifecycle()
     val unknownBarcode by viewModel.unknownBarcodePrompt.collectAsStateWithLifecycle()
+    val releaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -400,6 +402,9 @@ private fun AuthenticatedSmartShopApp(
                                     onOpenShift = viewModel::openShift,
                                     onCloseShift = viewModel::closeShift,
                                     onAdminUpdateSubscription = viewModel::adminUpdateSubscription,
+                                    releaseConfig = releaseConfig,
+                                    onPublishRelease = viewModel::adminPublishAppRelease,
+                                    onCheckForUpdates = { viewModel.checkForAppUpdate() },
                                     onSwitchShop = { showShopPicker = true },
                                     onSignOut = onSignOut,
                                     onNotify = ::notify
@@ -436,6 +441,36 @@ private fun AuthenticatedSmartShopApp(
                 dismissButton = {
                     TextButton(onClick = { viewModel.clearUnknownBarcodePrompt() }) {
                         Text(strings.cancel)
+                    }
+                }
+            )
+        }
+
+        availableUpdate?.let { upd ->
+            val ctx = LocalContext.current
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissAvailableUpdate() },
+                title = { Text("Update Available (v${upd.latestVersionName})") },
+                text = {
+                    Text(
+                        "Current: v${com.example.BuildConfig.VERSION_NAME}\n" +
+                            "New: v${upd.latestVersionName}\n\n" +
+                            upd.releaseNotes
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            com.example.update.AppUpdateChecker.openDownloadUrl(ctx, upd.downloadUrl)
+                                .onFailure { notify(it.localizedMessage ?: "Could not open download link") }
+                            viewModel.dismissAvailableUpdate()
+                        },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
+                    ) { Text("Download Update") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissAvailableUpdate() }) {
+                        Text("Later")
                     }
                 }
             )

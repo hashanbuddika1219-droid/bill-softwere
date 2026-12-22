@@ -316,19 +316,102 @@ fun ShiftsScreen(
 @Composable
 fun SuperAdminScreen(
     allShops: List<Shop>,
+    releaseConfig: com.example.update.AppReleaseConfig?,
     onBack: () -> Unit,
-    onUpdateSubscription: (String, SubscriptionStatus, SubscriptionPlan, Int) -> Unit
+    onUpdateSubscription: (String, SubscriptionStatus, SubscriptionPlan, Int) -> Unit,
+    onPublishRelease: (Long, String, String, String, String) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    var verCode by remember(releaseConfig?.latestVersionCode) {
+        mutableStateOf((releaseConfig?.latestVersionCode ?: (com.example.BuildConfig.VERSION_CODE + 1L)).toString())
+    }
+    var verName by remember(releaseConfig?.latestVersionName) {
+        mutableStateOf(releaseConfig?.latestVersionName ?: "1.1")
+    }
+    var dlUrl by remember(releaseConfig?.downloadUrl) {
+        mutableStateOf(releaseConfig?.downloadUrl ?: "")
+    }
+    var ghRepo by remember(releaseConfig?.githubRepo) {
+        mutableStateOf(releaseConfig?.githubRepo ?: "")
+    }
+    var notes by remember(releaseConfig?.releaseNotes) {
+        mutableStateOf(releaseConfig?.releaseNotes ?: "")
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         SubScreenHeader(strings.superAdminPanel, onBack)
-        if (allShops.isEmpty()) {
-            EmptyStatePanel(Icons.Default.AdminPanelSettings, strings.noData, "Registered tenant shops appear here for subscription management.")
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+        LazyColumn(
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                CleanCard {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Publish App Update (All Shops)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Every shop automatically checks this on startup and shows a Download Update popup when versionCode is higher than their installed app.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = verCode,
+                                onValueChange = { verCode = it },
+                                label = { Text("Version Code") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = verName,
+                                onValueChange = { verName = it },
+                                label = { Text("Version Name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = dlUrl,
+                            onValueChange = { dlUrl = it },
+                            label = { Text("APK / Release URL (https://)") },
+                            placeholder = { Text("https://github.com/user/bill-softwere/releases/latest") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = ghRepo,
+                            onValueChange = { ghRepo = it },
+                            label = { Text("GitHub Repo (optional: owner/repo)") },
+                            placeholder = { Text("username/bill-softwere") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            label = { Text("What's new (release notes)") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                onPublishRelease(
+                                    verCode.toLongOrNull() ?: 1L,
+                                    verName.trim().ifBlank { "1.0" },
+                                    dlUrl.trim(),
+                                    ghRepo.trim(),
+                                    notes.trim()
+                                )
+                            },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Publish Update Alert") }
+                    }
+                }
+            }
+            if (allShops.isEmpty()) {
+                item {
+                    EmptyStatePanel(Icons.Default.AdminPanelSettings, strings.noData, "Registered tenant shops appear here for subscription management.")
+                }
+            } else {
                 items(allShops, key = { it.id }) { tenant ->
                     val status = SubscriptionStatus.safeValueOf(tenant.subscriptionStatus)
                     val sColor = when (status) {

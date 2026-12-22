@@ -286,6 +286,27 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    // ---------- App Release Config (Read by signed-in shops, written only by Super Admin) ----------
+    function isValidAppConfig(data) {
+      return data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 1000000 &&
+        data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
+        data.downloadUrl is string && data.downloadUrl.size() <= 500 &&
+        (data.downloadUrl == '' || data.downloadUrl.matches('^https://.*')) &&
+        isOptString(data, 'githubRepo', 120) &&
+        isOptString(data, 'releaseNotes', 600) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'latest';
+      allow list: if false;
+      allow create, update: if isSuperAdmin() && configId == 'latest' &&
+        isValidAppConfig(incoming()) &&
+        incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'updatedAt']) &&
+        incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'githubRepo', 'releaseNotes', 'updatedAt']);
+      allow delete: if false;
+    }
+
     // ---------- Users ----------
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());

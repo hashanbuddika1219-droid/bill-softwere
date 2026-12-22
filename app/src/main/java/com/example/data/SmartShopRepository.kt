@@ -259,6 +259,42 @@ class SmartShopRepository(
         db.collection("shops").document(shopId).update(payload).await()
     }
 
+    // ---------- App Release Update Config ----------
+    fun observeAppReleaseConfig(): Flow<com.example.update.AppReleaseConfig?> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("appConfig").document("latest")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(com.example.update.AppReleaseConfig::class.java)
+                }
+                .logFirestoreErrors(uid, "appConfig/latest", OperationType.GET)
+        )
+    }
+
+    suspend fun adminPublishAppRelease(
+        latestVersionCode: Long,
+        latestVersionName: String,
+        downloadUrl: String,
+        githubRepo: String,
+        releaseNotes: String
+    ): Result<Unit> = runSafeWrite("appConfig/latest") {
+        val cleanUrl = downloadUrl.trim()
+        require(cleanUrl.isEmpty() || cleanUrl.startsWith("https://")) {
+            "Download URL must start with https://"
+        }
+        val payload = mapOf(
+            "latestVersionCode" to latestVersionCode.coerceAtLeast(1L),
+            "latestVersionName" to latestVersionName.trim().ifBlank { "1.0" }.take(40),
+            "downloadUrl" to cleanUrl.take(500),
+            "githubRepo" to githubRepo.trim().removePrefix("https://github.com/").trim('/').take(120),
+            "releaseNotes" to releaseNotes.trim().take(600),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        db.collection("appConfig").document("latest").set(payload).await()
+    }
+
     // ---------- Products ----------
     fun observeProducts(shopId: String): Flow<List<Product>> = flow {
         val uid = requireUid()

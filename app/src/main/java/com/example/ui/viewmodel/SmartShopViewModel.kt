@@ -151,6 +151,15 @@ class SmartShopViewModel(
         .safeCatchList("adminAllShops")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val appReleaseConfig: StateFlow<com.example.update.AppReleaseConfig?> = repository.observeAppReleaseConfig()
+        .catch { emit(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _availableUpdate = MutableStateFlow<com.example.update.AvailableUpdate?>(null)
+    val availableUpdate: StateFlow<com.example.update.AvailableUpdate?> = _availableUpdate.asStateFlow()
+
+    private val _dismissedUpdateVersion = MutableStateFlow<String?>(null)
+
     val activeShop: StateFlow<Shop?> = combine(myShops, _activeShopId) { list, chosen ->
         list.firstOrNull { it.id == chosen } ?: list.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
@@ -217,6 +226,25 @@ class SmartShopViewModel(
             val profile = repository.ensureUserProfile(lang).getOrNull()
             if (profile != null && profile.activeShopId.isNotBlank() && _activeShopId.value.isBlank()) {
                 _activeShopId.value = profile.activeShopId
+            }
+        }
+        viewModelScope.launch {
+            appReleaseConfig.collect { cfg ->
+                if (cfg != null) {
+                    val cloudUpd = com.example.update.AppUpdateChecker.evaluateCloudConfig(cfg, com.example.BuildConfig.VERSION_CODE)
+                    if (cloudUpd != null && cloudUpd.latestVersionName != _dismissedUpdateVersion.value) {
+                        _availableUpdate.value = cloudUpd
+                    } else if (cfg.githubRepo.isNotBlank() && _availableUpdate.value == null) {
+                        val gh = com.example.update.AppUpdateChecker.checkGitHubRelease(
+                            cfg.githubRepo,
+                            com.example.BuildConfig.VERSION_NAME,
+                            com.example.BuildConfig.VERSION_CODE
+                        ).getOrNull()
+                        if (gh != null && gh.latestVersionName != _dismissedUpdateVersion.value) {
+                            _availableUpdate.value = gh
+                        }
+                    }
+                }
             }
         }
     }
@@ -292,6 +320,58 @@ class SmartShopViewModel(
             repository.adminUpdateShopSubscription(shopId, status, plan, end)
                 .onSuccess { _messages.tryEmit("Subscription updated") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Admin update failed") }
+        }
+    }
+
+    fun dismissAvailableUpdate() {
+        _dismissedUpdateVersion.value = _availableUpdate.value?.latestVersionName
+        _availableUpdate.value = null
+    }
+
+    fun checkForAppUpdate(githubRepoOverride: String = "") {
+        viewModelScope.launch {
+            val cfg = appReleaseConfig.value
+            val cloudUpd = cfg?.let {
+                com.example.update.AppUpdateChecker.evaluateCloudConfig(it, com.example.BuildConfig.VERSION_CODE)
+            }
+            if (cloudUpd != null) {
+                _dismissedUpdateVersion.value = null
+                _availableUpdate.value = cloudUpd
+                return@launch
+            }
+            val repo = githubRepoOverride.trim().ifBlank { cfg?.githubRepo.orEmpty() }
+            if (repo.isBlank()) {
+                _messages.tryEmit("You're on the latest version (v${com.example.BuildConfig.VERSION_NAME})")
+                return@launch
+            }
+            com.example.update.AppUpdateChecker.checkGitHubRelease(
+                repo = repo,
+                currentVersionName = com.example.BuildConfig.VERSION_NAME,
+                currentVersionCode = com.example.BuildConfig.VERSION_CODE
+            ).onSuccess { upd ->
+                if (upd != null) {
+                    _dismissedUpdateVersion.value = null
+                    _availableUpdate.value = upd
+                } else {
+                    _messages.tryEmit("You're on the latest version (v${com.example.BuildConfig.VERSION_NAME})")
+                }
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Update check failed")
+            }
+        }
+    }
+
+    fun adminPublishAppRelease(
+        versionCode: Long,
+        versionName: String,
+        downloadUrl: String,
+        githubRepo: String,
+        releaseNotes: String
+    ) {
+        viewModelScope.launch {
+            repository.adminPublishAppRelease(versionCode, versionName, downloadUrl, githubRepo, releaseNotes)
+                .onSuccess { _messages.tryEmit("App update published to all shops") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to publish update") }
         }
     }
 

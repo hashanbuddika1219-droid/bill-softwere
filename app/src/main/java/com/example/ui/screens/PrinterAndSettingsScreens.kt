@@ -296,7 +296,8 @@ fun ShopSettingsScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onBack: () -> Unit,
     onSave: (Map<String, Any>) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    onCheckForUpdates: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -373,11 +374,31 @@ fun ShopSettingsScreen(
                                 ReportExporter.exportInventoryCsv(context, shop, products)
                                     .onFailure { onNotify(it.localizedMessage ?: "Export failed") }
                             },
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Export Catalog Backup (CSV)")
+                        }
+                    }
+                }
+            }
+            item {
+                CleanCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("App Updates", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Current version: v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkSecondary
+                        )
+                        OutlinedButton(
+                            onClick = onCheckForUpdates,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Check for Updates")
                         }
                     }
                 }

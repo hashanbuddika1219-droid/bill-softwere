@@ -92,6 +92,9 @@ fun MoreScreen(
     onOpenShift: (Double) -> Unit,
     onCloseShift: (Shift, Double) -> Unit,
     onAdminUpdateSubscription: (String, SubscriptionStatus, SubscriptionPlan, Int) -> Unit,
+    releaseConfig: com.example.update.AppReleaseConfig? = null,
+    onPublishRelease: (Long, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onCheckForUpdates: () -> Unit = {},
     onSwitchShop: () -> Unit,
     onSignOut: () -> Unit,
     onNotify: (String) -> Unit
@@ -109,8 +112,8 @@ fun MoreScreen(
         MoreRoute.PRINTER -> PrinterSetupScreen(shop, { onNavigate(MoreRoute.HUB) }, onSaveShopSettings, onNotify)
         MoreRoute.STAFF -> StaffAndAuditScreen(shop, staff, auditLogs, permissions.isOwner, { onNavigate(MoreRoute.HUB) }, onSaveStaff)
         MoreRoute.SHIFTS -> ShiftsScreen(shop, openShift, shifts, { onNavigate(MoreRoute.HUB) }, onOpenShift, onCloseShift)
-        MoreRoute.SETTINGS -> ShopSettingsScreen(shop, products, language, onLanguageChange, { onNavigate(MoreRoute.HUB) }, onSaveShopSettings, onNotify)
-        MoreRoute.SUPER_ADMIN -> SuperAdminScreen(allShopsForAdmin, { onNavigate(MoreRoute.HUB) }, onAdminUpdateSubscription)
+        MoreRoute.SETTINGS -> ShopSettingsScreen(shop, products, language, onLanguageChange, { onNavigate(MoreRoute.HUB) }, onSaveShopSettings, onNotify, onCheckForUpdates)
+        MoreRoute.SUPER_ADMIN -> SuperAdminScreen(allShopsForAdmin, releaseConfig, { onNavigate(MoreRoute.HUB) }, onAdminUpdateSubscription, onPublishRelease)
         MoreRoute.HUB -> {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
