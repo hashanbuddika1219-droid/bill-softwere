@@ -3,36 +3,37 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val SmartShopColorScheme = lightColorScheme(
-    primary = BrandTeal,
-    onPrimary = SurfaceWhite,
+private val SmartShopDarkColorScheme = darkColorScheme(
+    primary = BrandTealDark,
+    onPrimary = Color.White,
     primaryContainer = BrandTealContainer,
     onPrimaryContainer = BrandTealOnContainer,
     secondary = InkSecondary,
-    onSecondary = SurfaceWhite,
+    onSecondary = BackgroundLight,
     secondaryContainer = SurfaceMuted,
     onSecondaryContainer = InkPrimary,
-    tertiary = BrandTealDark,
-    onTertiary = SurfaceWhite,
+    tertiary = BrandTeal,
+    onTertiary = Color.White,
     background = BackgroundLight,
     onBackground = InkPrimary,
     surface = SurfaceWhite,
     onSurface = InkPrimary,
     surfaceVariant = SurfaceMuted,
     onSurfaceVariant = InkSecondary,
-    surfaceContainerLowest = SurfaceWhite,
+    surfaceContainerLowest = BackgroundLight,
     surfaceContainerLow = SurfaceWhite,
-    surfaceContainer = BackgroundLight,
+    surfaceContainer = SurfaceWhite,
     surfaceContainerHigh = SurfaceMuted,
     surfaceContainerHighest = BorderHairline,
     outline = BorderHairline,
     outlineVariant = BorderHairline,
     error = StatusDanger,
-    onError = SurfaceWhite,
+    onError = Color(0xFF2A070B),
     errorContainer = StatusDangerBg,
     onErrorContainer = StatusDanger
 )
@@ -50,7 +51,7 @@ fun SmartShopTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = SmartShopColorScheme,
+        colorScheme = SmartShopDarkColorScheme,
         typography = Typography,
         shapes = SmartShopShapes,
         content = content

@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -98,6 +93,7 @@ import com.example.ui.components.formatQty
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BrandTeal
 import com.example.ui.theme.BrandTealContainer
+import com.example.ui.theme.HeroBlueTrack
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
 import com.example.ui.theme.StatusDanger
@@ -168,6 +164,16 @@ fun PosScreen(
             val q = searchQuery.trim()
             val qOk = q.isEmpty() || p.name.contains(q, true) || p.barcode.contains(q, true) || p.sku.contains(q, true)
             catOk && qOk
+        }
+    }
+
+    val cartQtyByProductId = remember(cart.items) {
+        buildMap(cart.items.size) {
+            for (line in cart.items) {
+                if (line.productId.isNotEmpty()) {
+                    put(line.productId, (get(line.productId) ?: 0.0) + line.qty)
+                }
+            }
         }
     }
 
@@ -274,6 +280,16 @@ fun PosScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (!isGridMode) {
+                            item(key = "chip_quick_sale") {
+                                CleanPillChip(
+                                    label = "Quick Sale",
+                                    selected = false,
+                                    onClick = { showQuickSaleDialog = true },
+                                    modifier = Modifier.testTag("pos_quick_sale_chip")
+                                )
+                            }
+                        }
                         item(key = "chip_scan_mode") {
                             CleanPillChip(
                                 label = if (confirmScanMode) "Ask Qty" else "Fast +1",
@@ -325,14 +341,14 @@ fun PosScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        item(key = "quick_sale_tile") {
+                        item(key = "quick_sale_tile", contentType = "quick_sale") {
                             QuickSaleGridTile(onClick = { showQuickSaleDialog = true })
                         }
-                        gridItems(filteredProducts, key = { it.id }) { product ->
+                        gridItems(filteredProducts, key = { it.id }, contentType = { "product_grid" }) { product ->
                             val activePrice = if (cart.useWholesalePrice && product.wholesalePrice > 0.0) {
                                 product.wholesalePrice
                             } else product.sellingPrice
-                            val inCartQty = cart.items.firstOrNull { it.productId == product.id }?.qty ?: 0.0
+                            val inCartQty = cartQtyByProductId[product.id] ?: 0.0
                             PosProductGridCard(
                                 product = product,
                                 price = activePrice,
@@ -362,11 +378,11 @@ fun PosScreen(
                             .background(MaterialTheme.colorScheme.surface),
                         contentPadding = PaddingValues(bottom = 104.dp)
                     ) {
-                        items(filteredProducts, key = { it.id }) { product ->
+                        items(filteredProducts, key = { it.id }, contentType = { "product_list" }) { product ->
                             val activePrice = if (cart.useWholesalePrice && product.wholesalePrice > 0.0) {
                                 product.wholesalePrice
                             } else product.sellingPrice
-                            val inCartQty = cart.items.firstOrNull { it.productId == product.id }?.qty ?: 0.0
+                            val inCartQty = cartQtyByProductId[product.id] ?: 0.0
                             val stockColor = when {
                                 product.stockQty <= 0 -> StatusDanger
                                 product.stockQty <= product.minStock -> StatusWarning
@@ -470,7 +486,7 @@ fun PosScreen(
                 .padding(12.dp),
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.primary,
-            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, HeroBlueTrack.copy(alpha = 0.35f)),
             onClick = { showCartSheet = true }
         ) {
             Row(

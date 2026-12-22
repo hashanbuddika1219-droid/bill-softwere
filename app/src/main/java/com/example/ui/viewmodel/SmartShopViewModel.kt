@@ -243,6 +243,10 @@ class SmartShopViewModel(
     val products: StateFlow<List<Product>> = shopStream { repository.observeProducts(it) }
     val stockMovements: StateFlow<List<StockMovement>> = shopStream { repository.observeStockMovements(it) }
     val invoices: StateFlow<List<Invoice>> = shopStream { repository.observeInvoices(it) }
+    val invoiceCount: StateFlow<Int> = invoices
+        .map { it.size }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
     val heldBills: StateFlow<List<HeldBill>> = shopStream { repository.observeHeldBills(it) }
     val customers: StateFlow<List<Customer>> = shopStream { repository.observeCustomers(it) }
     val suppliers: StateFlow<List<Supplier>> = shopStream { repository.observeSuppliers(it) }
@@ -983,62 +987,121 @@ class SmartShopViewModel(
         custs: List<Customer>,
         sups: List<Supplier>
     ): DashboardMetrics {
-        val now = Calendar.getInstance()
-        val startOfToday = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val startOfMonth = Calendar.getInstance().apply {
-            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
+        val cal = Calendar.getInstance()
+        val nowMs = cal.timeInMillis
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        val startOfToday = cal.timeInMillis
+        val dayMs = 86_400_000L
 
-        val activeInvoices = invs.filter { it.status != InvoiceStatus.CANCELLED.name && it.status != InvoiceStatus.RETURNED.name }
-        val todayInvs = activeInvoices.filter { (it.createdAt?.toDate()?.time ?: 0L) >= startOfToday }
-        val monthInvs = activeInvoices.filter { (it.createdAt?.toDate()?.time ?: 0L) >= startOfMonth }
-        val todayExps = exps.filter { (it.createdAt?.toDate()?.time ?: 0L) >= startOfToday }
-
+        // Build 7-day rolling window in one Calendar instance
         val dayLabels = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-        val weeklyPoints = (6 downTo 0).map { daysAgo ->
-            val calStart = Calendar.getInstance().apply {
-                add(Calendar.DAY_OF_YEAR, -daysAgo)
-                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            }
-            val startMs = calStart.timeInMillis
-            val endMs = startMs + 86_400_000L
-            val daySum = activeInvoices.filter {
-                val t = it.createdAt?.toDate()?.time ?: 0L
-                t in startMs until endMs
-            }.sumOf { it.grandTotal }
-            DailySalePoint(dayLabels[calStart.get(Calendar.DAY_OF_WEEK) - 1], daySum)
+        val weekStartMs = startOfToday - 6L * dayMs
+        val dailySums = DoubleArray(7)
+        val weekLabels = Array(7) { idx ->
+            cal.timeInMillis = weekStartMs + idx * dayMs
+            dayLabels[cal.get(Calendar.DAY_OF_WEEK) - 1]
         }
 
-        val todayGrossProfit = todayInvs.sumOf { it.profit }
-        val todayExpTotal = todayExps.sumOf { it.amount }
-        val thirtyDaysAhead = now.timeInMillis + 30L * 86_400_000L
+        // Start of current month
+        cal.timeInMillis = startOfToday
+        cal.set(Calendar.DAY_OF_MONTH, 1)
+        val startOfMonth = cal.timeInMillis
+
+        // Single pass over invoices
+        var activeCount = 0
+        var todaySales = 0.0
+        var todayGrossProfit = 0.0
+        var todayBillCount = 0
+        var todayCash = 0.0
+        var todayCard = 0.0
+        var todayBank = 0.0
+        var todayCredit = 0.0
+        var monthlySales = 0.0
+
+        val cancelled = InvoiceStatus.CANCELLED.name
+        val returned = InvoiceStatus.RETURNED.name
+        for (inv in invs) {
+            if (inv.status == cancelled || inv.status == returned) continue
+            activeCount++
+            val t = inv.createdAt?.toDate()?.time ?: 0L
+            if (t >= startOfMonth) monthlySales += inv.grandTotal
+            if (t >= weekStartMs) {
+                val dayIdx = ((t - weekStartMs) / dayMs).toInt()
+                if (dayIdx in 0..6) dailySums[dayIdx] += inv.grandTotal
+            }
+            if (t >= startOfToday) {
+                todayBillCount++
+                todaySales += inv.grandTotal
+                todayGrossProfit += inv.profit
+                val netCash = inv.cashPaid - inv.changeAmount
+                if (netCash > 0.0) todayCash += netCash
+                todayCard += inv.cardPaid
+                todayBank += inv.bankPaid
+                todayCredit += inv.creditAmount
+            }
+        }
+
+        // Single pass over expenses
+        var todayExpTotal = 0.0
+        for (exp in exps) {
+            if ((exp.createdAt?.toDate()?.time ?: 0L) >= startOfToday) {
+                todayExpTotal += exp.amount
+            }
+        }
+
+        // Single pass over products
+        var stockValue = 0.0
+        var lowStock = 0
+        var outOfStock = 0
+        var overstock = 0
+        var expiringSoon = 0
+        val thirtyDaysAhead = nowMs + 30L * dayMs
+        for (p in prods) {
+            if (p.stockQty > 0.0) stockValue += p.stockQty * p.purchasePrice
+            when {
+                p.stockQty <= 0.0 -> outOfStock++
+                p.stockQty <= p.minStock -> lowStock++
+            }
+            if (p.maxStock > 0.0 && p.stockQty > p.maxStock) overstock++
+            val expMs = p.expiryDateMillis
+            if (expMs != null && expMs in 1..thirtyDaysAhead) expiringSoon++
+        }
+
+        var customerDebts = 0.0
+        for (c in custs) {
+            if (c.outstandingBalance > 0.0) customerDebts += c.outstandingBalance
+        }
+        var supplierDebts = 0.0
+        for (s in sups) {
+            if (s.outstandingBalance > 0.0) supplierDebts += s.outstandingBalance
+        }
+
+        val weeklyPoints = List(7) { idx -> DailySalePoint(weekLabels[idx], dailySums[idx]) }
         return DashboardMetrics(
-            todaySales = todayInvs.sumOf { it.grandTotal },
+            todaySales = todaySales,
             todayProfit = todayGrossProfit,
             todayNetProfit = todayGrossProfit - todayExpTotal,
             todayExpenses = todayExpTotal,
-            todayBillCount = todayInvs.size,
-            todayCashSales = todayInvs.sumOf { (it.cashPaid - it.changeAmount).coerceAtLeast(0.0) },
-            todayCardSales = todayInvs.sumOf { it.cardPaid },
-            todayBankSales = todayInvs.sumOf { it.bankPaid },
-            todayCreditSales = todayInvs.sumOf { it.creditAmount },
-            totalInvoices = activeInvoices.size,
+            todayBillCount = todayBillCount,
+            todayCashSales = todayCash,
+            todayCardSales = todayCard,
+            todayBankSales = todayBank,
+            todayCreditSales = todayCredit,
+            totalInvoices = activeCount,
             totalProducts = prods.size,
-            stockValue = prods.sumOf { it.stockQty.coerceAtLeast(0.0) * it.purchasePrice },
-            lowStockCount = prods.count { it.stockQty > 0 && it.stockQty <= it.minStock },
-            outOfStockCount = prods.count { it.stockQty <= 0 },
-            overstockCount = prods.count { it.maxStock > 0 && it.stockQty > it.maxStock },
-            expiringSoonCount = prods.count { it.expiryDateMillis != null && it.expiryDateMillis in 1..thirtyDaysAhead },
-            customerDebts = custs.sumOf { it.outstandingBalance.coerceAtLeast(0.0) },
-            supplierDebts = sups.sumOf { it.outstandingBalance.coerceAtLeast(0.0) },
-            monthlySales = monthInvs.sumOf { it.grandTotal },
+            stockValue = stockValue,
+            lowStockCount = lowStock,
+            outOfStockCount = outOfStock,
+            overstockCount = overstock,
+            expiringSoonCount = expiringSoon,
+            customerDebts = customerDebts,
+            supplierDebts = supplierDebts,
+            monthlySales = monthlySales,
             weeklySales = weeklyPoints,
-            bestSelling = prods.filter { it.soldCount > 0 }.sortedByDescending { it.soldCount }.take(5)
+            bestSelling = prods.asSequence().filter { it.soldCount > 0 }.sortedByDescending { it.soldCount }.take(5).toList()
         )
     }
 }

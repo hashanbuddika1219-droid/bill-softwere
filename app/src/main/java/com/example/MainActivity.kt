@@ -1,7 +1,9 @@
 package com.example
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.camera.core.ExperimentalGetImage
@@ -10,29 +12,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Home
@@ -46,6 +35,8 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -53,9 +44,12 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,9 +63,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -81,6 +77,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutUser
 import com.example.data.FirestoreProvider
+import com.example.data.Shop
 import com.example.data.ShopPreferences
 import com.example.data.SmartShopRepository
 import com.example.localization.AppLanguage
@@ -93,25 +90,39 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.MoreRoute
 import com.example.ui.screens.MoreScreen
-import com.example.ui.screens.PartiesScreen
 import com.example.ui.screens.PosScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ShopSetupScreen
+import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BrandTeal
 import com.example.ui.theme.BrandTealContainer
+import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.SmartShopTheme
 import com.example.ui.viewmodel.ShopsLoadState
 import com.example.ui.viewmodel.SmartShopViewModel
+import com.example.update.AppUpdateChecker
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
+private val NAV_ITEMS = listOf(
+    Triple("Home", Icons.Filled.Home, Icons.Outlined.Home),
+    Triple("Sell", Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
+    Triple("Items", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+    Triple("Reports", Icons.Filled.Assessment, Icons.Outlined.Assessment),
+    Triple("More", Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
+)
+
 @ExperimentalGetImage
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Lock status bar and navigation bar icons to light for pure obsidian dark mode
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
         setContent {
             SmartShopTheme {
                 SmartShopRoot()
@@ -182,52 +193,28 @@ private fun AuthenticatedSmartShopApp(
     viewModel: SmartShopViewModel,
     onSignOut: () -> Unit
 ) {
+    // Collect ONLY shell-level state here; each tab collects its own Firestore streams
+    // so cart edits or background syncs never recompose the entire app shell.
     val language by viewModel.language.collectAsStateWithLifecycle()
     val shopsLoadState by viewModel.shopsLoadState.collectAsStateWithLifecycle()
-    val myShops by viewModel.myShops.collectAsStateWithLifecycle()
     val activeShop by viewModel.activeShop.collectAsStateWithLifecycle()
-    val posGridMode by viewModel.posGridMode.collectAsStateWithLifecycle()
-    val hideGetStarted by viewModel.hideGetStarted.collectAsStateWithLifecycle()
-    val receiptShared by viewModel.receiptShared.collectAsStateWithLifecycle()
-    val allShopsAdmin by viewModel.adminAllShops.collectAsStateWithLifecycle()
-    val products by viewModel.products.collectAsStateWithLifecycle()
-    val movements by viewModel.stockMovements.collectAsStateWithLifecycle()
-    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
-    val heldBills by viewModel.heldBills.collectAsStateWithLifecycle()
-    val customers by viewModel.customers.collectAsStateWithLifecycle()
-    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
-    val purchases by viewModel.purchases.collectAsStateWithLifecycle()
-    val expenses by viewModel.expenses.collectAsStateWithLifecycle()
-    val ledgerEntries by viewModel.ledgerEntries.collectAsStateWithLifecycle()
-    val staff by viewModel.staff.collectAsStateWithLifecycle()
-    val shifts by viewModel.shifts.collectAsStateWithLifecycle()
-    val openShift by viewModel.openShift.collectAsStateWithLifecycle()
-    val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
-    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
-    val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
-    val cart by viewModel.cart.collectAsStateWithLifecycle()
-    val unknownBarcode by viewModel.unknownBarcodePrompt.collectAsStateWithLifecycle()
-    val scannedProduct by viewModel.scannedProductPrompt.collectAsStateWithLifecycle()
-    val confirmScanMode by viewModel.confirmScanMode.collectAsStateWithLifecycle()
-    val releaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
-    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     var showShopPicker by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Dash,1=POS,2=Inv,3=Parties,4=More
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=Home,1=Sell,2=Items,3=Reports,4=More
     var moreRoute by remember { mutableStateOf(MoreRoute.HUB) }
     var showScanner by remember { mutableStateOf(false) }
     var scannerCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var prefillInventoryBarcode by remember { mutableStateOf<String?>(null) }
     var autoOpenAddProduct by remember { mutableStateOf(false) }
 
-    fun notify(msg: String) {
-        scope.launch { snackbarHostState.showSnackbar(msg) }
+    val notify: (String) -> Unit = remember(scope, snackbarHostState) {
+        { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
         viewModel.messages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
@@ -238,7 +225,7 @@ private fun AuthenticatedSmartShopApp(
         val shop = activeShop
 
         if (shop == null && !showShopPicker && shopsLoadState is ShopsLoadState.Loading) {
-            androidx.compose.material3.Surface(
+            Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
             ) {
@@ -259,14 +246,14 @@ private fun AuthenticatedSmartShopApp(
                         Text(
                             text = viewModel.currentUserEmail,
                             style = MaterialTheme.typography.bodySmall,
-                            color = com.example.ui.theme.InkSecondary
+                            color = InkSecondary
                         )
                     }
                 }
             }
         } else if (shop == null && !showShopPicker && shopsLoadState is ShopsLoadState.Error) {
             val err = (shopsLoadState as ShopsLoadState.Error).message
-            androidx.compose.material3.Surface(
+            Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
             ) {
@@ -286,7 +273,7 @@ private fun AuthenticatedSmartShopApp(
                         Text(
                             text = err,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = com.example.ui.theme.InkSecondary,
+                            color = InkSecondary,
                             textAlign = TextAlign.Center
                         )
                         Row(
@@ -307,6 +294,7 @@ private fun AuthenticatedSmartShopApp(
                 }
             }
         } else if (shop == null || showShopPicker) {
+            val myShops by viewModel.myShops.collectAsStateWithLifecycle()
             ShopSetupScreen(
                 shops = myShops,
                 language = language,
@@ -327,14 +315,6 @@ private fun AuthenticatedSmartShopApp(
                 onSignOut = onSignOut
             )
         } else {
-            val navItems = listOf(
-                Triple("Home", Icons.Filled.Home, Icons.Outlined.Home),
-                Triple("Sell", Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
-                Triple("Items", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-                Triple("Reports", Icons.Filled.Assessment, Icons.Outlined.Assessment),
-                Triple("More", Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
-            )
-
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useRail = maxWidth >= 600.dp
 
@@ -342,16 +322,17 @@ private fun AuthenticatedSmartShopApp(
                     contentWindowInsets = WindowInsets.safeDrawing.only(
                         WindowInsetsSides.Top + WindowInsetsSides.Horizontal
                     ),
+                    containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (!useRail) {
-                            androidx.compose.foundation.layout.Column {
-                                androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.BorderHairline)
+                            Column {
+                                HorizontalDivider(color = BorderHairline)
                                 NavigationBar(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     tonalElevation = 0.dp
                                 ) {
-                                    navItems.forEachIndexed { idx, (label, filled, outlined) ->
+                                    NAV_ITEMS.forEachIndexed { idx, (label, filled, outlined) ->
                                         NavigationBarItem(
                                             selected = selectedTab == idx,
                                             alwaysShowLabel = true,
@@ -359,11 +340,18 @@ private fun AuthenticatedSmartShopApp(
                                                 selectedTab = idx
                                                 if (idx == 4) moreRoute = MoreRoute.HUB
                                             },
-                                            icon = { Icon(if (selectedTab == idx) filled else outlined, contentDescription = label) },
+                                            icon = {
+                                                Icon(
+                                                    if (selectedTab == idx) filled else outlined,
+                                                    contentDescription = label
+                                                )
+                                            },
                                             label = { Text(label, maxLines = 1, softWrap = false) },
                                             colors = NavigationBarItemDefaults.colors(
                                                 selectedIconColor = BrandTeal,
                                                 selectedTextColor = BrandTeal,
+                                                unselectedIconColor = InkSecondary,
+                                                unselectedTextColor = InkSecondary,
                                                 indicatorColor = BrandTealContainer
                                             ),
                                             modifier = Modifier.testTag("nav_tab_$idx")
@@ -382,15 +370,27 @@ private fun AuthenticatedSmartShopApp(
                     ) {
                         if (useRail) {
                             NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                                navItems.forEachIndexed { idx, (label, filled, outlined) ->
+                                NAV_ITEMS.forEachIndexed { idx, (label, filled, outlined) ->
                                     NavigationRailItem(
                                         selected = selectedTab == idx,
                                         onClick = {
                                             selectedTab = idx
                                             if (idx == 4) moreRoute = MoreRoute.HUB
                                         },
-                                        icon = { Icon(if (selectedTab == idx) filled else outlined, contentDescription = label) },
-                                        label = { Text(label, maxLines = 1) }
+                                        icon = {
+                                            Icon(
+                                                if (selectedTab == idx) filled else outlined,
+                                                contentDescription = label
+                                            )
+                                        },
+                                        label = { Text(label, maxLines = 1) },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = BrandTeal,
+                                            selectedTextColor = BrandTeal,
+                                            unselectedIconColor = InkSecondary,
+                                            unselectedTextColor = InkSecondary,
+                                            indicatorColor = BrandTealContainer
+                                        )
                                     )
                                 }
                             }
@@ -398,160 +398,82 @@ private fun AuthenticatedSmartShopApp(
 
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                             when (selectedTab) {
-                                    0 -> DashboardScreen(
-                                        shop = shop,
-                                        metrics = metrics,
-                                        openShift = openShift,
-                                        receiptShared = receiptShared,
-                                        hideGetStarted = hideGetStarted,
-                                        onHideGetStarted = viewModel::setHideGetStarted,
-                                        onOpenPos = { selectedTab = 1 },
-                                        onOpenScanner = {
-                                            selectedTab = 1
-                                            scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
-                                            showScanner = true
-                                        },
-                                        onOpenInventory = { selectedTab = 2 },
-                                        onOpenExpenses = {
-                                            selectedTab = 4
-                                            moreRoute = MoreRoute.EXPENSES
-                                        },
-                                        onOpenReports = { selectedTab = 3 },
-                                        onOpenShifts = {
-                                            selectedTab = 4
-                                            moreRoute = MoreRoute.SHIFTS
-                                        },
-                                        onOpenPrinter = {
-                                            selectedTab = 4
-                                            moreRoute = MoreRoute.PRINTER
-                                        },
-                                        onOpenSettings = {
-                                            selectedTab = 4
-                                            moreRoute = MoreRoute.SETTINGS
-                                        },
-                                        onSwitchShop = { showShopPicker = true },
-                                        onNotify = ::notify
-                                    )
+                                0 -> HomeTabHost(
+                                    viewModel = viewModel,
+                                    shop = shop,
+                                    onOpenPos = { selectedTab = 1 },
+                                    onOpenScanner = {
+                                        selectedTab = 1
+                                        scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
+                                        showScanner = true
+                                    },
+                                    onOpenInventory = { selectedTab = 2 },
+                                    onOpenExpenses = {
+                                        selectedTab = 4
+                                        moreRoute = MoreRoute.EXPENSES
+                                    },
+                                    onOpenReports = { selectedTab = 3 },
+                                    onOpenShifts = {
+                                        selectedTab = 4
+                                        moreRoute = MoreRoute.SHIFTS
+                                    },
+                                    onOpenPrinter = {
+                                        selectedTab = 4
+                                        moreRoute = MoreRoute.PRINTER
+                                    },
+                                    onOpenSettings = {
+                                        selectedTab = 4
+                                        moreRoute = MoreRoute.SETTINGS
+                                    },
+                                    onSwitchShop = { showShopPicker = true },
+                                    onNotify = notify
+                                )
 
-                                    1 -> PosScreen(
-                                        shop = shop,
-                                        products = products,
-                                        customers = customers,
-                                        heldBills = heldBills,
-                                        cart = cart,
-                                        permissions = permissions,
-                                        onAddProduct = viewModel::addProductToCart,
-                                        onAddProductWithOptions = viewModel::addProductToCartWithOptions,
-                                        onAddManualItem = viewModel::addManualCartItem,
-                                        onBarcodeEntered = viewModel::handleBarcodeScanned,
-                                        onUpdateLineQty = viewModel::updateCartLineQty,
-                                        onUpdateLineDiscountPrice = viewModel::updateCartLineDiscountAndPrice,
-                                        onUpdateLine = viewModel::updateCartLine,
-                                        onSetBillDiscount = viewModel::setBillDiscount,
-                                        onSetCustomer = viewModel::setCartCustomer,
-                                        onToggleWholesale = viewModel::toggleWholesalePricing,
-                                        onHoldBill = viewModel::holdCurrentBill,
-                                        onResumeBill = viewModel::resumeHeldBill,
-                                        onDeleteHeldBill = viewModel::removeHeldBill,
-                                        onClearCart = viewModel::clearCart,
-                                        onCompleteSale = viewModel::completeSale,
-                                        onOpenScanner = {
-                                            scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
-                                            showScanner = true
-                                        },
-                                        confirmScanMode = confirmScanMode,
-                                        onToggleConfirmScanMode = viewModel::toggleConfirmScanMode,
-                                        nextBillNumber = invoices.size + 1,
-                                        isGridMode = posGridMode,
-                                        onToggleGridMode = { viewModel.setPosGridMode(!posGridMode) },
-                                        onReceiptShared = viewModel::markReceiptShared,
-                                        onNotify = ::notify
-                                    )
+                                1 -> SellTabHost(
+                                    viewModel = viewModel,
+                                    shop = shop,
+                                    onOpenScanner = {
+                                        scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
+                                        showScanner = true
+                                    },
+                                    onNotify = notify
+                                )
 
-                                    2 -> InventoryScreen(
-                                        shop = shop,
-                                        products = products,
-                                        movements = movements,
-                                        permissions = permissions,
-                                        prefillNewBarcode = prefillInventoryBarcode,
-                                        onConsumePrefillBarcode = { prefillInventoryBarcode = null },
-                                        onSaveProduct = { id, name, bc, sku, cat, brand, cost, sell, ws, qty, minS, maxS, unit, var_, batch, expMs, sup, img ->
-                                            viewModel.saveProduct(id, name, bc, sku, cat, brand, cost, sell, ws, qty, minS, maxS, unit, var_, batch, expMs, sup, img)
-                                        },
-                                        onDeleteProduct = viewModel::deleteProduct,
-                                        onAdjustStock = viewModel::adjustStock,
-                                        onOpenScannerForBarcode = { cb ->
-                                            scannerCallback = cb
-                                            showScanner = true
-                                        },
-                                        onNotify = ::notify,
-                                        autoOpenAddProduct = autoOpenAddProduct,
-                                        onConsumeAutoOpenAdd = { autoOpenAddProduct = false }
-                                    )
+                                2 -> ItemsTabHost(
+                                    viewModel = viewModel,
+                                    shop = shop,
+                                    prefillBarcode = prefillInventoryBarcode,
+                                    onConsumePrefillBarcode = { prefillInventoryBarcode = null },
+                                    autoOpenAddProduct = autoOpenAddProduct,
+                                    onConsumeAutoOpenAdd = { autoOpenAddProduct = false },
+                                    onOpenScannerForBarcode = { cb ->
+                                        scannerCallback = cb
+                                        showScanner = true
+                                    },
+                                    onNotify = notify
+                                )
 
-                                    3 -> ReportsScreen(
-                                        shop = shop,
-                                        products = products,
-                                        invoices = invoices,
-                                        purchases = purchases,
-                                        expenses = expenses,
-                                        customers = customers,
-                                        suppliers = suppliers,
-                                        shifts = shifts,
-                                        onBack = { selectedTab = 0 },
-                                        onNotify = ::notify,
-                                        showBackButton = false
-                                    )
+                                3 -> ReportsTabHost(
+                                    viewModel = viewModel,
+                                    shop = shop,
+                                    onBack = { selectedTab = 0 },
+                                    onNotify = notify
+                                )
 
-                                    4 -> MoreScreen(
-                                        currentRoute = moreRoute,
-                                        onNavigate = { moreRoute = it },
-                                        shop = shop,
-                                        products = products,
-                                        invoices = invoices,
-                                        purchases = purchases,
-                                        expenses = expenses,
-                                        customers = customers,
-                                        suppliers = suppliers,
-                                        ledgerEntries = ledgerEntries,
-                                        staff = staff,
-                                        shifts = shifts,
-                                        openShift = openShift,
-                                        auditLogs = auditLogs,
-                                        allShopsForAdmin = allShopsAdmin,
-                                        permissions = permissions,
-                                        isSuperAdmin = viewModel.isSuperAdmin,
-                                        language = language,
-                                        onLanguageChange = viewModel::setLanguage,
-                                        onReturnOrCancel = viewModel::returnOrCancelInvoice,
-                                        onAddExpense = viewModel::addExpense,
-                                        onDeleteExpense = viewModel::deleteExpense,
-                                        onSaveCustomer = viewModel::saveCustomer,
-                                        onDeleteCustomer = viewModel::deleteCustomer,
-                                        onPayCustomerDebt = viewModel::payCustomerDebt,
-                                        onSaveSupplier = viewModel::saveSupplier,
-                                        onDeleteSupplier = viewModel::deleteSupplier,
-                                        onPaySupplierDebt = viewModel::paySupplierDebt,
-                                        onConfirmPurchase = viewModel::confirmPurchase,
-                                        onPayPurchaseBalance = viewModel::payPurchaseBalance,
-                                        onReturnPurchase = viewModel::returnPurchase,
-                                        onSaveShopSettings = { viewModel.updateShopSettings(it) },
-                                        onSaveStaff = viewModel::saveStaffMember,
-                                        onOpenShift = viewModel::openShift,
-                                        onCloseShift = viewModel::closeShift,
-                                        onAdminUpdateSubscription = viewModel::adminUpdateSubscription,
-                                        releaseConfig = releaseConfig,
-                                        onPublishRelease = viewModel::adminPublishAppRelease,
-                                        onCheckForUpdates = { viewModel.checkForAppUpdate() },
-                                        onAdjustStock = viewModel::adjustStock,
-                                        onOpenAddItem = {
-                                            autoOpenAddProduct = true
-                                            selectedTab = 2
-                                        },
-                                        onSwitchShop = { showShopPicker = true },
-                                        onSignOut = onSignOut,
-                                        onNotify = ::notify
-                                    )
+                                4 -> MoreTabHost(
+                                    viewModel = viewModel,
+                                    shop = shop,
+                                    currentRoute = moreRoute,
+                                    onNavigate = { moreRoute = it },
+                                    language = language,
+                                    onOpenAddItem = {
+                                        autoOpenAddProduct = true
+                                        selectedTab = 2
+                                    },
+                                    onSwitchShop = { showShopPicker = true },
+                                    onSignOut = onSignOut,
+                                    onNotify = notify
+                                )
                             }
                         }
                     }
@@ -559,91 +481,355 @@ private fun AuthenticatedSmartShopApp(
             }
         }
 
-        if (showScanner) {
-            BarcodeScannerDialog(
-                onDismiss = { showScanner = false },
-                onBarcodeDetected = { code ->
-                    scannerCallback?.invoke(code)
-                },
-                continuousMode = (selectedTab == 1),
-                paused = (scannedProduct != null || unknownBarcode != null)
-            )
-        }
+        // Scoped dialog/overlay host so scanner & barcode prompts never recompose tabs
+        ScannerAndPromptsHost(
+            viewModel = viewModel,
+            activeShopCurrency = activeShop?.currency ?: "LKR",
+            showScanner = showScanner,
+            continuousMode = (selectedTab == 1),
+            onDismissScanner = { showScanner = false },
+            onBarcodeDetected = { code -> scannerCallback?.invoke(code) },
+            onScanNext = {
+                scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
+                showScanner = true
+            },
+            onCreateProductForBarcode = { code ->
+                prefillInventoryBarcode = code
+                selectedTab = 2
+            },
+            onNotify = notify
+        )
+    }
+}
 
-        scannedProduct?.let { prod ->
-            ScannedProductConfirmDialog(
-                product = prod,
-                currency = activeShop?.currency ?: "LKR",
-                useWholesalePrice = cart.useWholesalePrice,
-                canOverridePrice = permissions.canOverridePrice,
-                showScanNext = true,
-                onCancel = { viewModel.clearScannedProductPrompt() },
-                onAdd = { qty, disc, priceOverride, scanNext ->
-                    viewModel.addProductToCartWithOptions(
-                        product = prod,
-                        qtyToAdd = qty,
-                        discountAmount = disc,
-                        unitPriceOverride = priceOverride
-                    )
-                    viewModel.clearScannedProductPrompt()
-                    if (scanNext) {
-                        scannerCallback = { code -> viewModel.handleBarcodeScanned(code) }
-                        showScanner = true
-                    } else {
-                        showScanner = false
-                    }
-                }
-            )
-        }
+@Composable
+private fun HomeTabHost(
+    viewModel: SmartShopViewModel,
+    shop: Shop,
+    onOpenPos: () -> Unit,
+    onOpenScanner: () -> Unit,
+    onOpenInventory: () -> Unit,
+    onOpenExpenses: () -> Unit,
+    onOpenReports: () -> Unit,
+    onOpenShifts: () -> Unit,
+    onOpenPrinter: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSwitchShop: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
+    val openShift by viewModel.openShift.collectAsStateWithLifecycle()
+    val receiptShared by viewModel.receiptShared.collectAsStateWithLifecycle()
+    val hideGetStarted by viewModel.hideGetStarted.collectAsStateWithLifecycle()
 
-        unknownBarcode?.let { code ->
-            AlertDialog(
-                onDismissRequest = { viewModel.clearUnknownBarcodePrompt() },
-                title = { Text(strings.unknownBarcodeTitle) },
-                text = { Text("${strings.unknownBarcodeMessage}\n\nBarcode: $code") },
-                confirmButton = {
-                    Button(onClick = {
-                        viewModel.clearUnknownBarcodePrompt()
-                        prefillInventoryBarcode = code
-                        selectedTab = 2
-                    }) { Text(strings.createNow) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.clearUnknownBarcodePrompt() }) {
-                        Text(strings.cancel)
-                    }
-                }
-            )
-        }
+    DashboardScreen(
+        shop = shop,
+        metrics = metrics,
+        openShift = openShift,
+        receiptShared = receiptShared,
+        hideGetStarted = hideGetStarted,
+        onHideGetStarted = viewModel::setHideGetStarted,
+        onOpenPos = onOpenPos,
+        onOpenScanner = onOpenScanner,
+        onOpenInventory = onOpenInventory,
+        onOpenExpenses = onOpenExpenses,
+        onOpenReports = onOpenReports,
+        onOpenShifts = onOpenShifts,
+        onOpenPrinter = onOpenPrinter,
+        onOpenSettings = onOpenSettings,
+        onSwitchShop = onSwitchShop,
+        onNotify = onNotify
+    )
+}
 
-        availableUpdate?.let { upd ->
-            val ctx = LocalContext.current
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissAvailableUpdate() },
-                title = { Text("Update Available (v${upd.latestVersionName})") },
-                text = {
-                    Text(
-                        "Current: v${com.example.BuildConfig.VERSION_NAME}\n" +
-                            "New: v${upd.latestVersionName}\n\n" +
-                            upd.releaseNotes
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            com.example.update.AppUpdateChecker.openDownloadUrl(ctx, upd.downloadUrl)
-                                .onFailure { notify(it.localizedMessage ?: "Could not open download link") }
-                            viewModel.dismissAvailableUpdate()
-                        },
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
-                    ) { Text("Download Update") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismissAvailableUpdate() }) {
-                        Text("Later")
-                    }
+@Composable
+private fun SellTabHost(
+    viewModel: SmartShopViewModel,
+    shop: Shop,
+    onOpenScanner: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val heldBills by viewModel.heldBills.collectAsStateWithLifecycle()
+    val cart by viewModel.cart.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val confirmScanMode by viewModel.confirmScanMode.collectAsStateWithLifecycle()
+    val posGridMode by viewModel.posGridMode.collectAsStateWithLifecycle()
+    val invoiceCount by viewModel.invoiceCount.collectAsStateWithLifecycle()
+
+    PosScreen(
+        shop = shop,
+        products = products,
+        customers = customers,
+        heldBills = heldBills,
+        cart = cart,
+        permissions = permissions,
+        onAddProduct = viewModel::addProductToCart,
+        onAddProductWithOptions = viewModel::addProductToCartWithOptions,
+        onAddManualItem = viewModel::addManualCartItem,
+        onBarcodeEntered = viewModel::handleBarcodeScanned,
+        onUpdateLineQty = viewModel::updateCartLineQty,
+        onUpdateLineDiscountPrice = viewModel::updateCartLineDiscountAndPrice,
+        onUpdateLine = viewModel::updateCartLine,
+        onSetBillDiscount = viewModel::setBillDiscount,
+        onSetCustomer = viewModel::setCartCustomer,
+        onToggleWholesale = viewModel::toggleWholesalePricing,
+        onHoldBill = viewModel::holdCurrentBill,
+        onResumeBill = viewModel::resumeHeldBill,
+        onDeleteHeldBill = viewModel::removeHeldBill,
+        onClearCart = viewModel::clearCart,
+        onCompleteSale = viewModel::completeSale,
+        onOpenScanner = onOpenScanner,
+        confirmScanMode = confirmScanMode,
+        onToggleConfirmScanMode = viewModel::toggleConfirmScanMode,
+        nextBillNumber = invoiceCount + 1,
+        isGridMode = posGridMode,
+        onToggleGridMode = { viewModel.setPosGridMode(!posGridMode) },
+        onReceiptShared = viewModel::markReceiptShared,
+        onNotify = onNotify
+    )
+}
+
+@Composable
+private fun ItemsTabHost(
+    viewModel: SmartShopViewModel,
+    shop: Shop,
+    prefillBarcode: String?,
+    onConsumePrefillBarcode: () -> Unit,
+    autoOpenAddProduct: Boolean,
+    onConsumeAutoOpenAdd: () -> Unit,
+    onOpenScannerForBarcode: ((String) -> Unit) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val movements by viewModel.stockMovements.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+
+    InventoryScreen(
+        shop = shop,
+        products = products,
+        movements = movements,
+        permissions = permissions,
+        prefillNewBarcode = prefillBarcode,
+        onConsumePrefillBarcode = onConsumePrefillBarcode,
+        onSaveProduct = { id, name, bc, sku, cat, brand, cost, sell, ws, qty, minS, maxS, unit, var_, batch, expMs, sup, img ->
+            viewModel.saveProduct(id, name, bc, sku, cat, brand, cost, sell, ws, qty, minS, maxS, unit, var_, batch, expMs, sup, img)
+        },
+        onDeleteProduct = viewModel::deleteProduct,
+        onAdjustStock = viewModel::adjustStock,
+        onOpenScannerForBarcode = onOpenScannerForBarcode,
+        onNotify = onNotify,
+        autoOpenAddProduct = autoOpenAddProduct,
+        onConsumeAutoOpenAdd = onConsumeAutoOpenAdd
+    )
+}
+
+@Composable
+private fun ReportsTabHost(
+    viewModel: SmartShopViewModel,
+    shop: Shop,
+    onBack: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+    val purchases by viewModel.purchases.collectAsStateWithLifecycle()
+    val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
+    val shifts by viewModel.shifts.collectAsStateWithLifecycle()
+
+    ReportsScreen(
+        shop = shop,
+        products = products,
+        invoices = invoices,
+        purchases = purchases,
+        expenses = expenses,
+        customers = customers,
+        suppliers = suppliers,
+        shifts = shifts,
+        onBack = onBack,
+        onNotify = onNotify,
+        showBackButton = false
+    )
+}
+
+@Composable
+private fun MoreTabHost(
+    viewModel: SmartShopViewModel,
+    shop: Shop,
+    currentRoute: MoreRoute,
+    onNavigate: (MoreRoute) -> Unit,
+    language: AppLanguage,
+    onOpenAddItem: () -> Unit,
+    onSwitchShop: () -> Unit,
+    onSignOut: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+    val purchases by viewModel.purchases.collectAsStateWithLifecycle()
+    val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
+    val ledgerEntries by viewModel.ledgerEntries.collectAsStateWithLifecycle()
+    val staff by viewModel.staff.collectAsStateWithLifecycle()
+    val shifts by viewModel.shifts.collectAsStateWithLifecycle()
+    val openShift by viewModel.openShift.collectAsStateWithLifecycle()
+    val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
+    val allShopsAdmin by viewModel.adminAllShops.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val releaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
+
+    MoreScreen(
+        currentRoute = currentRoute,
+        onNavigate = onNavigate,
+        shop = shop,
+        products = products,
+        invoices = invoices,
+        purchases = purchases,
+        expenses = expenses,
+        customers = customers,
+        suppliers = suppliers,
+        ledgerEntries = ledgerEntries,
+        staff = staff,
+        shifts = shifts,
+        openShift = openShift,
+        auditLogs = auditLogs,
+        allShopsForAdmin = allShopsAdmin,
+        permissions = permissions,
+        isSuperAdmin = viewModel.isSuperAdmin,
+        language = language,
+        onLanguageChange = viewModel::setLanguage,
+        onReturnOrCancel = viewModel::returnOrCancelInvoice,
+        onAddExpense = viewModel::addExpense,
+        onDeleteExpense = viewModel::deleteExpense,
+        onSaveCustomer = viewModel::saveCustomer,
+        onDeleteCustomer = viewModel::deleteCustomer,
+        onPayCustomerDebt = viewModel::payCustomerDebt,
+        onSaveSupplier = viewModel::saveSupplier,
+        onDeleteSupplier = viewModel::deleteSupplier,
+        onPaySupplierDebt = viewModel::paySupplierDebt,
+        onConfirmPurchase = viewModel::confirmPurchase,
+        onPayPurchaseBalance = viewModel::payPurchaseBalance,
+        onReturnPurchase = viewModel::returnPurchase,
+        onSaveShopSettings = { viewModel.updateShopSettings(it) },
+        onSaveStaff = viewModel::saveStaffMember,
+        onOpenShift = viewModel::openShift,
+        onCloseShift = viewModel::closeShift,
+        onAdminUpdateSubscription = viewModel::adminUpdateSubscription,
+        releaseConfig = releaseConfig,
+        onPublishRelease = viewModel::adminPublishAppRelease,
+        onCheckForUpdates = { viewModel.checkForAppUpdate() },
+        onAdjustStock = viewModel::adjustStock,
+        onOpenAddItem = onOpenAddItem,
+        onSwitchShop = onSwitchShop,
+        onSignOut = onSignOut,
+        onNotify = onNotify
+    )
+}
+
+@ExperimentalGetImage
+@Composable
+private fun ScannerAndPromptsHost(
+    viewModel: SmartShopViewModel,
+    activeShopCurrency: String,
+    showScanner: Boolean,
+    continuousMode: Boolean,
+    onDismissScanner: () -> Unit,
+    onBarcodeDetected: (String) -> Unit,
+    onScanNext: () -> Unit,
+    onCreateProductForBarcode: (String) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val scannedProduct by viewModel.scannedProductPrompt.collectAsStateWithLifecycle()
+    val unknownBarcode by viewModel.unknownBarcodePrompt.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+
+    if (showScanner) {
+        BarcodeScannerDialog(
+            onDismiss = onDismissScanner,
+            onBarcodeDetected = onBarcodeDetected,
+            continuousMode = continuousMode,
+            paused = (scannedProduct != null || unknownBarcode != null)
+        )
+    }
+
+    scannedProduct?.let { prod ->
+        val cart by viewModel.cart.collectAsStateWithLifecycle()
+        val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+        ScannedProductConfirmDialog(
+            product = prod,
+            currency = activeShopCurrency,
+            useWholesalePrice = cart.useWholesalePrice,
+            canOverridePrice = permissions.canOverridePrice,
+            showScanNext = true,
+            onCancel = { viewModel.clearScannedProductPrompt() },
+            onAdd = { qty, disc, priceOverride, scanNext ->
+                viewModel.addProductToCartWithOptions(
+                    product = prod,
+                    qtyToAdd = qty,
+                    discountAmount = disc,
+                    unitPriceOverride = priceOverride
+                )
+                viewModel.clearScannedProductPrompt()
+                if (scanNext) {
+                    onScanNext()
+                } else {
+                    onDismissScanner()
                 }
-            )
-        }
+            }
+        )
+    }
+
+    unknownBarcode?.let { code ->
+        AlertDialog(
+            onDismissRequest = { viewModel.clearUnknownBarcodePrompt() },
+            title = { Text(strings.unknownBarcodeTitle) },
+            text = { Text("${strings.unknownBarcodeMessage}\n\nBarcode: $code") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.clearUnknownBarcodePrompt()
+                    onCreateProductForBarcode(code)
+                }) { Text(strings.createNow) }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.clearUnknownBarcodePrompt() }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
+    availableUpdate?.let { upd ->
+        val ctx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissAvailableUpdate() },
+            title = { Text("Update Available (v${upd.latestVersionName})") },
+            text = {
+                Text(
+                    "Current: v${BuildConfig.VERSION_NAME}\n" +
+                        "New: v${upd.latestVersionName}\n\n" +
+                        upd.releaseNotes
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        AppUpdateChecker.openDownloadUrl(ctx, upd.downloadUrl)
+                            .onFailure { onNotify(it.localizedMessage ?: "Could not open download link") }
+                        viewModel.dismissAvailableUpdate()
+                    },
+                    shape = RoundedCornerShape(999.dp)
+                ) { Text("Download Update") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissAvailableUpdate() }) {
+                    Text("Later")
+                }
+            }
+        )
     }
 }

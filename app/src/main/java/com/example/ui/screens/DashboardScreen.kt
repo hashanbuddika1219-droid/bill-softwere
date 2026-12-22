@@ -1,18 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -71,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -276,13 +267,9 @@ fun DashboardScreen(
             }
         }
 
-        // Animated "Get started" Checklist Card
-        item {
-            AnimatedVisibility(
-                visible = !hideGetStarted && completedStepsCount <= checklistSteps.size,
-                enter = fadeIn(tween(260)) + expandVertically(),
-                exit = fadeOut(tween(220)) + shrinkVertically()
-            ) {
+        // "Get started" Checklist Card
+        if (!hideGetStarted) {
+            item(key = "get_started_card") {
                 GetStartedChecklistCard(
                     steps = checklistSteps,
                     completedCount = completedStepsCount,
@@ -637,36 +624,32 @@ private fun HeroSalesProfitCard(
                         color = HeroBlueTrack.copy(alpha = 0.45f),
                         shape = RoundedCornerShape(16.dp)
                     )
+                    .drawWithCache {
+                        val step = 28.dp.toPx()
+                        val gridColor = Color.White.copy(alpha = 0.055f)
+                        onDrawWithContent {
+                            var x = step
+                            while (x < size.width) {
+                                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                                x += step
+                            }
+                            var y = step
+                            while (y < size.height) {
+                                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                                y += step
+                            }
+                            drawContent()
+                        }
+                    }
             ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val step = 28.dp.toPx()
-                    val gridColor = Color.White.copy(alpha = 0.06f)
-                    var x = step
-                    while (x < size.width) {
-                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                        x += step
-                    }
-                    var y = step
-                    while (y < size.height) {
-                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                        y += step
-                    }
-                }
-
-                AnimatedContent(
-                    targetState = showProfit,
-                    transitionSpec = {
-                        fadeIn(tween(140)) togetherWith fadeOut(tween(100))
-                    },
-                    label = "hero_content"
-                ) { isProfit ->
-                    val displayValue = if (isProfit) metrics.todayNetProfit else metrics.todaySales
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                val isProfit = showProfit
+                val displayValue = if (isProfit) metrics.todayNetProfit else metrics.todaySales
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -707,7 +690,6 @@ private fun HeroSalesProfitCard(
                             maxLines = 2
                         )
                     }
-                }
             }
 
             // Progress accent line (drawn in draw phase — zero recomposition)
@@ -772,27 +754,17 @@ private fun SegmentedHeroTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg by animateColorAsState(
-        targetValue = if (selected) BrandTeal else Color.Transparent,
-        animationSpec = tween(220),
-        label = "seg_bg"
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) Color.White else InkSecondary,
-        animationSpec = tween(220),
-        label = "seg_fg"
-    )
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = bg,
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
         modifier = modifier.height(44.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = fg,
+                color = if (selected) Color.White else InkSecondary,
                 maxLines = 1
             )
         }
@@ -845,7 +817,7 @@ private fun GetStartedChecklistCard(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val strokeW = 5.dp.toPx()
                         drawArc(
-                            color = Color(0xFFE5E7EB),
+                            color = BorderHairline,
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -985,17 +957,14 @@ private fun QuickActionTile(
 
 @Composable
 private fun WeeklySalesBarChart(points: List<DailySalePoint>) {
-    val maxVal = (points.maxOfOrNull { it.amount } ?: 0.0).coerceAtLeast(1.0)
-    val barColor = MaterialTheme.colorScheme.primary
+    val maxVal = remember(points) { (points.maxOfOrNull { it.amount } ?: 0.0).coerceAtLeast(1.0) }
+    val barColor = BrandTeal
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val barStates = points.mapIndexed { idx, point ->
-        val target = (point.amount / maxVal).toFloat().coerceIn(0f, 1f)
-        animateFloatAsState(
-            targetValue = target,
-            animationSpec = tween(durationMillis = 320, delayMillis = idx * 25, easing = FastOutSlowInEasing),
-            label = "bar_$idx"
-        )
-    }
+    val progress = animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "bars_progress"
+    )
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Canvas(
@@ -1006,6 +975,7 @@ private fun WeeklySalesBarChart(points: List<DailySalePoint>) {
             if (points.isEmpty()) return@Canvas
             val slotW = size.width / points.size
             val barW = (slotW * 0.56f).coerceAtLeast(16f)
+            val anim = progress.value
             points.forEachIndexed { idx, point ->
                 val x = idx * slotW + (slotW - barW) / 2f
                 drawRoundRect(
@@ -1014,9 +984,9 @@ private fun WeeklySalesBarChart(points: List<DailySalePoint>) {
                     size = Size(barW, size.height),
                     cornerRadius = CornerRadius(10f, 10f)
                 )
-                val ratio = barStates.getOrNull(idx)?.value ?: 0f
-                val h = if (point.amount > 0) (ratio * size.height).coerceAtLeast(10f) else 0f
-                if (h > 0f) {
+                if (point.amount > 0) {
+                    val ratio = (point.amount / maxVal).toFloat().coerceIn(0f, 1f) * anim
+                    val h = (ratio * size.height).coerceAtLeast(10f)
                     drawRoundRect(
                         color = barColor,
                         topLeft = Offset(x, size.height - h),
@@ -1035,7 +1005,7 @@ private fun WeeklySalesBarChart(points: List<DailySalePoint>) {
                 Text(
                     text = point.label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (point.amount > 0) MaterialTheme.colorScheme.onSurface else Color.Gray
+                    color = if (point.amount > 0) MaterialTheme.colorScheme.onSurface else InkTertiary
                 )
             }
         }

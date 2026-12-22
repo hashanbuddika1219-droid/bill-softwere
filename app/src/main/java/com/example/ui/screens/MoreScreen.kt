@@ -1,11 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -166,14 +161,7 @@ fun MoreScreen(
         BackHandler { onNavigate(MoreRoute.HUB) }
     }
 
-    AnimatedContent(
-        targetState = currentRoute,
-        transitionSpec = {
-            fadeIn(tween(130)) togetherWith fadeOut(tween(100))
-        },
-        label = "more_route_transition"
-    ) { route ->
-        when (route) {
+    when (currentRoute) {
             MoreRoute.INVOICES -> InvoicesScreen(
                 shop, invoices, customers, permissions, { onNavigate(MoreRoute.HUB) }, onReturnOrCancel, onNotify
             )
@@ -433,7 +421,6 @@ fun MoreScreen(
                     }
                 }
             }
-        }
     }
 
     if (showPlanDialog) {

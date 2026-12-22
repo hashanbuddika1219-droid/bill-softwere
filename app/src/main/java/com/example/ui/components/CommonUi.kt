@@ -34,15 +34,29 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val moneyFmt = DecimalFormat("#,##0.00")
-private val qtyFmt = DecimalFormat("#,##0.###")
+private val moneyFmt = object : ThreadLocal<DecimalFormat>() {
+    override fun initialValue(): DecimalFormat = DecimalFormat("#,##0.00")
+}
+private val plainMoneyFmt = object : ThreadLocal<DecimalFormat>() {
+    override fun initialValue(): DecimalFormat = DecimalFormat("0.00")
+}
+private val qtyFmt = object : ThreadLocal<DecimalFormat>() {
+    override fun initialValue(): DecimalFormat = DecimalFormat("#,##0.###")
+}
+private val shortDateFmt = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+}
+private val dateTimeFmt = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM dd, HH:mm", Locale.US)
+}
 
-fun formatMoney(amount: Double, currency: String): String = "$currency ${moneyFmt.format(amount)}"
-fun formatQty(qty: Double): String = qtyFmt.format(UnitUtils.roundQty(qty))
+fun formatMoney(amount: Double, currency: String): String = "$currency ${moneyFmt.get()!!.format(amount)}"
+fun formatPlainMoney(amount: Double): String = plainMoneyFmt.get()!!.format(amount)
+fun formatQty(qty: Double): String = qtyFmt.get()!!.format(UnitUtils.roundQty(qty))
 fun formatShortDate(millis: Long?): String =
-    if (millis == null || millis <= 0L) "-" else SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+    if (millis == null || millis <= 0L) "-" else shortDateFmt.get()!!.format(Date(millis))
 fun formatDateTime(date: Date?): String =
-    if (date == null) "-" else SimpleDateFormat("MMM dd, HH:mm", Locale.US).format(date)
+    if (date == null) "-" else dateTimeFmt.get()!!.format(date)
 
 @Composable
 fun CleanCard(

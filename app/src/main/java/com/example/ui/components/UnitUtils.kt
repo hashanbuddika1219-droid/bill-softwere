@@ -94,9 +94,11 @@ object UnitUtils {
 
     fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 
-    private val qtyFormat = DecimalFormat("#,##0.###")
+    private val qtyFormat = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("#,##0.###")
+    }
 
-    fun formatQtyClean(value: Double): String = qtyFormat.format(roundQty(value))
+    fun formatQtyClean(value: Double): String = qtyFormat.get()!!.format(roundQty(value))
 
     fun formatQtyPlain(value: Double): String {
         val r = roundQty(value)

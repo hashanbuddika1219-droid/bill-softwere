@@ -44,6 +44,7 @@ import com.example.localization.LocalAppStrings
 import com.example.ui.components.CleanPillChip
 import com.example.ui.components.UnitUtils
 import com.example.ui.components.formatMoney
+import com.example.ui.components.formatPlainMoney
 import com.example.ui.components.formatQty
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BrandTeal
@@ -122,8 +123,8 @@ fun PosProductGridCard(
         else -> InkSecondary
     }
     val borderColor = if (inCartQty > 0) BrandTeal else BorderHairline
-    val bgColor = if (inCartQty > 0) BrandTealContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface
-    val priceText = if (isMeasured) "${"%.2f".format(price)}/$cleanUnit" else "%.2f".format(price)
+    val bgColor = if (inCartQty > 0) BrandTealContainer else MaterialTheme.colorScheme.surface
+    val priceText = if (isMeasured) "${formatPlainMoney(price)}/$cleanUnit" else formatPlainMoney(price)
     val stockText = "${formatQty(product.stockQty)} left"
 
     Surface(
