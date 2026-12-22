@@ -2,9 +2,12 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,15 +17,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -40,21 +51,36 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.Customer
+import com.example.data.Expense
+import com.example.data.Invoice
 import com.example.data.PrinterType
 import com.example.data.Product
+import com.example.data.Purchase
+import com.example.data.Shift
 import com.example.data.Shop
+import com.example.data.Supplier
+import com.example.export.BackupRestoreData
+import com.example.export.DailySummaryNotifier
 import com.example.export.ReportExporter
+import com.example.export.ShopBackupHelper
 import com.example.hardware.EscPosPrinter
+import com.example.hardware.LocalMediaHelper
 import com.example.hardware.PairedPrinterDevice
 import com.example.localization.AppLanguage
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.CleanCard
 import com.example.ui.theme.BrandTeal
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.StatusDanger
+import com.example.ui.viewmodel.DashboardMetrics
 import kotlinx.coroutines.launch
 
 @Composable
@@ -76,6 +102,31 @@ fun PrinterSetupScreen(
     var portStr by remember(shop.printerPort) { mutableStateOf(shop.printerPort.toString()) }
     var pairedDevices by remember { mutableStateOf<List<PairedPrinterDevice>>(emptyList()) }
     var btStatus by remember { mutableStateOf("") }
+    var usbDevices by remember { mutableStateOf<List<PairedPrinterDevice>>(emptyList()) }
+    var usbStatus by remember { mutableStateOf("") }
+    var logoBitmap by remember(shop.id) { mutableStateOf<Bitmap?>(LocalMediaHelper.loadShopLogoBitmap(context, shop.id)) }
+
+    val logoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            LocalMediaHelper.saveShopLogo(context, shop.id, uri)
+                .onSuccess {
+                    logoBitmap = LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+                    onNotify("Shop logo saved for receipt printing")
+                }
+                .onFailure { onNotify(it.localizedMessage ?: "Could not save logo") }
+        }
+    }
+
+    fun loadUsbPrinters() {
+        EscPosPrinter.listUsbPrinters(context)
+            .onSuccess {
+                usbDevices = it
+                usbStatus = if (it.isEmpty()) "No USB thermal printer detected. Connect via OTG cable and refresh." else "${it.size} USB device(s) found"
+            }
+            .onFailure { usbStatus = it.localizedMessage ?: "USB host unavailable" }
+    }
 
     fun loadPairedDevices() {
         EscPosPrinter.listPairedBluetoothDevices(context)
@@ -123,14 +174,21 @@ fun PrinterSetupScreen(
                             FilterChip(
                                 selected = type == PrinterType.BLUETOOTH,
                                 onClick = { type = PrinterType.BLUETOOTH },
-                                leadingIcon = { Icon(Icons.Default.Bluetooth, contentDescription = null) },
-                                label = { Text("Bluetooth") }
+                                leadingIcon = { Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text("BT") }
                             )
                             FilterChip(
                                 selected = type == PrinterType.WIFI,
                                 onClick = { type = PrinterType.WIFI },
-                                leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null) },
-                                label = { Text("Wi-Fi / LAN") }
+                                leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text("Wi-Fi") }
+                            )
+                            FilterChip(
+                                selected = type == PrinterType.USB,
+                                onClick = { type = PrinterType.USB },
+                                leadingIcon = { Icon(Icons.Default.Usb, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(strings.usbPrinter) },
+                                modifier = Modifier.testTag("printer_type_usb_chip")
                             )
                         }
                         Text(strings.paperWidth, style = MaterialTheme.typography.titleSmall)
@@ -225,6 +283,85 @@ fun PrinterSetupScreen(
                 }
             }
 
+            if (type == PrinterType.USB) {
+                item {
+                    CleanCard {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("USB OTG Thermal Printer", style = MaterialTheme.typography.titleMedium)
+                            Text("Connect your 58mm/80mm ESC/POS printer via USB OTG cable and grant USB permission when prompted.", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                            OutlinedButton(onClick = { loadUsbPrinters() }, modifier = Modifier.fillMaxWidth().testTag("discover_usb_printers_button")) {
+                                Icon(Icons.Default.Usb, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Refresh USB Printers")
+                            }
+                            if (usbStatus.isNotBlank()) Text(usbStatus, style = MaterialTheme.typography.labelMedium, color = BrandTeal)
+                            usbDevices.forEach { d ->
+                                CleanCard(onClick = {
+                                    printerName = d.name
+                                    address = d.address
+                                    EscPosPrinter.requestUsbPermission(context, d.address)
+                                }) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(d.name, style = MaterialTheme.typography.titleSmall)
+                                            Text(d.address, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                                        }
+                                        if (address == d.address) Text("Selected", color = BrandTeal, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                CleanCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(strings.shopLogo, style = MaterialTheme.typography.titleMedium)
+                        Text("Shown centered at the top of printed thermal receipts (58mm & 80mm).", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                        val currentLogo = logoBitmap
+                        if (currentLogo != null) {
+                            Image(
+                                bitmap = currentLogo.asImageBitmap(),
+                                contentDescription = strings.shopLogo,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 100.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                                    .padding(8.dp)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                modifier = Modifier.weight(1f).testTag("pick_shop_logo_button")
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (currentLogo == null) "Select Logo" else "Change Logo")
+                            }
+                            if (currentLogo != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        LocalMediaHelper.deleteShopLogo(context, shop.id)
+                                        logoBitmap = null
+                                        onNotify("Shop logo removed")
+                                    }
+                                ) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = StatusDanger)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Button(
                     onClick = {
@@ -254,7 +391,7 @@ fun PrinterSetupScreen(
                                     printerPort = (portStr.toLongOrNull() ?: 9100L).coerceIn(1L, 65535L),
                                     paperWidthMm = paperWidth.toLong()
                                 )
-                                val bytes = EscPosPrinter.buildTestPrint(updatedShop)
+                                val bytes = EscPosPrinter.buildTestPrint(updatedShop, logoBitmap)
                                 EscPosPrinter.sendRawBytes(context, type, address.trim(), portStr.toIntOrNull() ?: 9100, bytes)
                                     .onSuccess { onNotify("Test print sent!") }
                                     .onFailure { onNotify(it.localizedMessage ?: "Test print failed") }
@@ -297,7 +434,17 @@ fun ShopSettingsScreen(
     onBack: () -> Unit,
     onSave: (Map<String, Any>) -> Unit,
     onNotify: (String) -> Unit,
-    onCheckForUpdates: () -> Unit = {}
+    onCheckForUpdates: () -> Unit = {},
+    customers: List<Customer> = emptyList(),
+    suppliers: List<Supplier> = emptyList(),
+    invoices: List<Invoice> = emptyList(),
+    purchases: List<Purchase> = emptyList(),
+    expenses: List<Expense> = emptyList(),
+    shifts: List<Shift> = emptyList(),
+    metrics: DashboardMetrics = DashboardMetrics(),
+    dailySummaryEnabled: Boolean = false,
+    onToggleDailySummary: (Boolean) -> Unit = {},
+    onRestoreBackup: (BackupRestoreData) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -309,6 +456,32 @@ fun ShopSettingsScreen(
     var taxRate by remember(shop.taxRate) { mutableStateOf(shop.taxRate.toString()) }
     var header by remember(shop.receiptHeader) { mutableStateOf(shop.receiptHeader) }
     var footer by remember(shop.receiptFooter) { mutableStateOf(shop.receiptFooter) }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            ShopBackupHelper.parseBackupJson(context, uri)
+                .onSuccess { data ->
+                    onRestoreBackup(data)
+                    onNotify("Restoring ${data.products.size} items, ${data.customers.size} customers, ${data.suppliers.size} suppliers...")
+                }
+                .onFailure { onNotify(it.localizedMessage ?: "Invalid backup file") }
+        }
+    }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleDailySummary(true)
+            DailySummaryNotifier.ensureChannel(context)
+            onNotify("Daily summary alerts enabled")
+        } else {
+            onToggleDailySummary(false)
+            onNotify("Notification permission denied")
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         SubScreenHeader(strings.shopSettings, onBack)
@@ -367,19 +540,98 @@ fun ShopSettingsScreen(
             item {
                 CleanCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Cloud Sync & Backup", style = MaterialTheme.typography.titleMedium)
-                        Text("Firestore offline cache syncs automatically whenever internet is available. Export a manual CSV backup anytime.", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                        Text(strings.backupRestore, style = MaterialTheme.typography.titleMedium)
+                        Text("Firestore offline cache syncs automatically whenever internet is available. Export a CSV catalog or full JSON backup anytime.", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
                         OutlinedButton(
                             onClick = {
                                 ReportExporter.exportInventoryCsv(context, shop, products)
                                     .onFailure { onNotify(it.localizedMessage ?: "Export failed") }
                             },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Export Catalog Backup (CSV)")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                ShopBackupHelper.exportFullBackupJson(
+                                    context, shop, products, customers, suppliers, invoices, purchases, expenses, shifts
+                                ).onFailure { onNotify(it.localizedMessage ?: "JSON backup failed") }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("export_json_backup_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export Full Backup (JSON)")
+                        }
+                        OutlinedButton(
+                            onClick = { backupRestoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("restore_json_backup_button")
+                        ) {
+                            Icon(Icons.Default.UploadFile, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Restore From Backup (JSON)")
+                        }
+                    }
+                }
+            }
+            item {
+                CleanCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.dailySummaryAlert, style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Allow local daily sales & profit notification alerts.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = dailySummaryEnabled,
+                                onCheckedChange = { enable ->
+                                    if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.POST_NOTIFICATIONS
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            onToggleDailySummary(true)
+                                        } else {
+                                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    } else {
+                                        onToggleDailySummary(enable)
+                                    }
+                                },
+                                modifier = Modifier.testTag("daily_summary_switch")
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                DailySummaryNotifier.showSummary(
+                                    context = context,
+                                    shopName = shop.name,
+                                    currency = shop.currency,
+                                    todaySales = metrics.todaySales,
+                                    billCount = metrics.todayBillCount,
+                                    todayExpenses = metrics.todayExpenses,
+                                    netProfit = metrics.todayNetProfit
+                                ).onSuccess { onNotify("Daily summary notification sent") }
+                                    .onFailure { onNotify(it.localizedMessage ?: "Enable notification permission first") }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("send_daily_summary_now_button")
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Send Summary Now")
                         }
                     }
                 }

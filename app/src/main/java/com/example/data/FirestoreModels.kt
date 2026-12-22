@@ -22,7 +22,7 @@ enum class BusinessType(val label: String) {
 }
 
 enum class PrinterType {
-    NONE, BLUETOOTH, WIFI;
+    NONE, BLUETOOTH, WIFI, USB;
 
     companion object {
         fun safeValueOf(raw: String?): PrinterType =
@@ -58,7 +58,7 @@ enum class PaymentMethod {
 }
 
 enum class InvoiceStatus {
-    COMPLETED, PARTIAL, CREDIT, RETURNED, CANCELLED;
+    COMPLETED, PARTIAL, CREDIT, PARTIAL_RETURN, RETURNED, CANCELLED;
 
     companion object {
         fun safeValueOf(raw: String?): InvoiceStatus =
@@ -132,6 +132,7 @@ data class Shop(
     val subscriptionPlan: String = SubscriptionPlan.PRO.name,
     val trialEndsAt: Timestamp? = null,
     val staffCount: Long = 1L,
+    val lastBillNumber: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

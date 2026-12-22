@@ -177,6 +177,9 @@ class SmartShopViewModel(
     val posGridMode: StateFlow<Boolean> = preferences.posGridModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
+    val dailySummaryEnabled: StateFlow<Boolean> = preferences.dailySummaryEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
     val shopsLoadState: StateFlow<ShopsLoadState> = _shopsRetryTrigger
         .flatMapLatest {
             repository.observeMyShops()
@@ -357,6 +360,10 @@ class SmartShopViewModel(
 
     fun setPosGridMode(isGrid: Boolean) {
         viewModelScope.launch { preferences.setPosGridMode(isGrid) }
+    }
+
+    fun setDailySummaryEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setDailySummaryEnabled(enabled) }
     }
 
     fun setHideGetStarted(hidden: Boolean) {
@@ -825,6 +832,52 @@ class SmartShopViewModel(
             repository.returnOrCancelInvoice(shop, invoice, asReturn, reason, currentUserName, cust)
                 .onSuccess { _messages.tryEmit(if (asReturn) "Invoice returned & stock restored" else "Invoice cancelled") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Action failed") }
+        }
+    }
+
+    fun returnInvoiceItems(invoice: Invoice, returnQtysByIndex: Map<Int, Double>, reason: String) {
+        val shop = activeShop.value ?: return
+        val cust = customers.value.firstOrNull { it.id == invoice.customerId }
+        viewModelScope.launch {
+            repository.returnInvoiceItems(shop, invoice, returnQtysByIndex, reason, currentUserName, cust)
+                .onSuccess { _messages.tryEmit("Selected items returned & stock restored") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Partial return failed") }
+        }
+    }
+
+    fun restoreFromBackup(data: com.example.export.BackupRestoreData) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            var count = 0
+            data.products.forEach { p ->
+                val exists = products.value.any {
+                    (p.barcode.isNotBlank() && it.barcode.equals(p.barcode, true)) ||
+                        it.name.equals(p.name, true)
+                }
+                if (!exists) {
+                    repository.upsertProduct(
+                        shop, null, p.name, p.barcode, p.sku, p.category, p.brand,
+                        p.purchasePrice, p.sellingPrice, p.wholesalePrice, p.stockQty,
+                        p.minStock, p.maxStock, p.unit, p.variant, p.batchNumber, null,
+                        p.supplierName, ""
+                    ).onSuccess { count++ }
+                }
+            }
+            data.customers.forEach { c ->
+                val exists = customers.value.any { it.name.equals(c.name, true) }
+                if (!exists) {
+                    repository.saveCustomer(shop, null, c.name, c.phone, c.address, c.creditLimit)
+                        .onSuccess { count++ }
+                }
+            }
+            data.suppliers.forEach { s ->
+                val exists = suppliers.value.any { it.name.equals(s.name, true) }
+                if (!exists) {
+                    repository.saveSupplier(shop, null, s.name, s.phone, s.address)
+                        .onSuccess { count++ }
+                }
+            }
+            _messages.tryEmit(if (count > 0) "Restored $count new records from backup" else "All backup records already exist")
         }
     }
 

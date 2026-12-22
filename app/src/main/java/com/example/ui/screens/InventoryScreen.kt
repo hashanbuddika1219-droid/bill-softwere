@@ -548,10 +548,15 @@ private fun ProductEditorDialog(
     var supplierName by remember { mutableStateOf(existing?.supplierName ?: "") }
     var imageUri by remember { mutableStateOf(existing?.imageUri ?: "") }
 
+    val dialogContext = LocalContext.current
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) imageUri = uri.toString()
+        if (uri != null) {
+            com.example.hardware.LocalMediaHelper.saveProductPhoto(dialogContext, existing?.id ?: "new", uri)
+                .onSuccess { path -> imageUri = path }
+                .onFailure { imageUri = uri.toString() }
+        }
     }
 
     val duplicateBarcode = barcode.isNotBlank() && existingProducts.any {

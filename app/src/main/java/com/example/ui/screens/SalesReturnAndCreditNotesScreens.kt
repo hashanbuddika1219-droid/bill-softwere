@@ -18,11 +18,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,6 +85,7 @@ fun SalesReturnScreen(
     permissions: StaffPermissions,
     onBack: () -> Unit,
     onReturnBill: (Invoice, Boolean, String) -> Unit,
+    onReturnItems: (Invoice, Map<Int, Double>, String) -> Unit = { _, _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -100,7 +105,9 @@ fun SalesReturnScreen(
     val returned = remember(invoices, query) {
         val q = query.trim()
         invoices.filter { inv ->
-            (inv.status == InvoiceStatus.RETURNED.name || inv.status == InvoiceStatus.CANCELLED.name) &&
+            (inv.status == InvoiceStatus.RETURNED.name ||
+                inv.status == InvoiceStatus.CANCELLED.name ||
+                inv.status == InvoiceStatus.PARTIAL_RETURN.name) &&
                 (q.isEmpty() || inv.invoiceNumber.contains(q, true) || inv.customerName.contains(q, true))
         }
     }
@@ -111,7 +118,7 @@ fun SalesReturnScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        SubScreenHeader("Sales Return", onBack)
+        SubScreenHeader(strings.salesReturn, onBack)
 
         Column(
             modifier = Modifier
@@ -157,10 +164,19 @@ fun SalesReturnScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(shown, key = { it.id }) { inv ->
-                    val isReturned = inv.status == InvoiceStatus.RETURNED.name || inv.status == InvoiceStatus.CANCELLED.name
+                    val isFullyReturned = inv.status == InvoiceStatus.RETURNED.name || inv.status == InvoiceStatus.CANCELLED.name
+                    val isPartialReturn = inv.status == InvoiceStatus.PARTIAL_RETURN.name
                     CleanCard(
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = { if (!isReturned) returningInvoice = inv }
+                        onClick = {
+                            if (!isFullyReturned) {
+                                if (permissions.canCancelBills) {
+                                    returningInvoice = inv
+                                } else {
+                                    onNotify("Only Manager/Owner can process returns")
+                                }
+                            }
+                        }
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -176,9 +192,17 @@ fun SalesReturnScreen(
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                                 )
                                 StatusPill(
-                                    text = inv.status,
-                                    textColor = if (isReturned) StatusDanger else BrandTeal,
-                                    backgroundColor = if (isReturned) StatusDangerBg else MaterialTheme.colorScheme.primaryContainer
+                                    text = inv.status.replace('_', ' '),
+                                    textColor = when {
+                                        isFullyReturned -> StatusDanger
+                                        isPartialReturn -> StatusWarning
+                                        else -> BrandTeal
+                                    },
+                                    backgroundColor = when {
+                                        isFullyReturned -> StatusDangerBg
+                                        isPartialReturn -> StatusWarningBg
+                                        else -> MaterialTheme.colorScheme.primaryContainer
+                                    }
                                 )
                             }
                             Text(
@@ -197,9 +221,9 @@ fun SalesReturnScreen(
                                         fontWeight = FontWeight.Bold,
                                         fontFeatureSettings = "tnum"
                                     ),
-                                    color = if (isReturned) StatusDanger else InkPrimary
+                                    color = if (isFullyReturned) StatusDanger else InkPrimary
                                 )
-                                if (!isReturned) {
+                                if (!isFullyReturned) {
                                     TextButton(
                                         onClick = {
                                             if (permissions.canCancelBills) {
@@ -224,8 +248,19 @@ fun SalesReturnScreen(
     }
 
     returningInvoice?.let { inv ->
-        var reason by remember { mutableStateOf("Customer return") }
+        var reason by remember(inv.id) { mutableStateOf("Customer return") }
+        var mode by remember(inv.id) { mutableIntStateOf(0) } // 0 = Full Bill, 1 = Partial Items
         val lines = remember(inv) { inv.parsedItems() }
+        var selectedQtys by remember(inv.id) { mutableStateOf<Map<Int, Double>>(emptyMap()) }
+        val partialRefundTotal = remember(lines, selectedQtys) {
+            selectedQtys.entries.sumOf { (idx, rQty) ->
+                val line = lines.getOrNull(idx) ?: return@sumOf 0.0
+                if (line.qty <= 0.0) 0.0 else (line.total / line.qty) * rQty.coerceIn(0.0, line.qty)
+            }
+        }
+        val refundTotal = if (mode == 0) inv.grandTotal else partialRefundTotal
+        val canConfirm = mode == 0 || selectedQtys.values.any { it > 0.0 }
+
         AlertDialog(
             onDismissRequest = { returningInvoice = null },
             properties = DialogProperties(dismissOnClickOutside = false),
@@ -235,29 +270,106 @@ fun SalesReturnScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    PillSegmentedTabs(
+                        tabs = listOf(strings.fullReturn, strings.partialReturn),
+                        selectedIndex = mode,
+                        onSelect = { mode = it }
+                    )
                     Text(
-                        text = "This marks the bill as RETURNED, restores item stock automatically, and adjusts any customer due.",
+                        text = if (mode == 0) {
+                            "Marks the full bill as RETURNED, restores all item stock, and adjusts customer due."
+                        } else {
+                            "Select specific items and quantities to return and restock."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSecondary
                     )
                     HorizontalDivider(color = BorderHairline)
-                    lines.forEach { item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${item.name} (${formatQty(item.qty)} ${item.unit})",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = formatMoney(item.total, cur),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFeatureSettings = "tnum"
+                    lines.forEachIndexed { idx, item ->
+                        if (mode == 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${item.name} (${formatQty(item.qty)} ${item.unit})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            )
+                                Text(
+                                    text = formatMoney(item.total, cur),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum"
+                                    )
+                                )
+                            }
+                        } else {
+                            val rQty = selectedQtys[idx] ?: 0.0
+                            val checked = rQty > 0.0
+                            val step = if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(item.unit)) 0.25 else 1.0
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            selectedQtys = if (isChecked) {
+                                                selectedQtys + (idx to item.qty)
+                                            } else {
+                                                selectedQtys - idx
+                                            }
+                                        }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                        Text(
+                                            text = "Bought: ${formatQty(item.qty)} ${item.unit} • ${formatMoney(item.total, cur)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = InkSecondary
+                                        )
+                                    }
+                                }
+                                if (checked) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(start = 40.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Return qty:", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = {
+                                                    val next = (rQty - step).coerceAtLeast(0.0)
+                                                    selectedQtys = if (next <= 0.001) selectedQtys - idx else selectedQtys + (idx to next)
+                                                }
+                                            ) {
+                                                Icon(Icons.Default.Remove, contentDescription = "Decrease return quantity")
+                                            }
+                                            Text(
+                                                text = "${formatQty(rQty)} ${item.unit}",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = "tnum"
+                                                )
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    val next = (rQty + step).coerceAtMost(item.qty)
+                                                    selectedQtys = selectedQtys + (idx to next)
+                                                }
+                                            ) {
+                                                Icon(Icons.Default.Add, contentDescription = "Increase return quantity")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     HorizontalDivider(color = BorderHairline)
@@ -267,7 +379,7 @@ fun SalesReturnScreen(
                     ) {
                         Text("Refund Total", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = formatMoney(inv.grandTotal, cur),
+                            text = formatMoney(refundTotal, cur),
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = "tnum"
@@ -287,13 +399,20 @@ fun SalesReturnScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onReturnBill(inv, true, reason.trim().ifBlank { "Customer return" })
+                        val finalReason = reason.trim().ifBlank { "Customer return" }
+                        if (mode == 0) {
+                            onReturnBill(inv, true, finalReason)
+                        } else {
+                            val filtered = selectedQtys.filterValues { it > 0.0 }
+                            onReturnItems(inv, filtered, finalReason)
+                        }
                         returningInvoice = null
                     },
+                    enabled = canConfirm,
                     colors = ButtonDefaults.buttonColors(containerColor = StatusDanger),
                     modifier = Modifier.testTag("confirm_sales_return_button")
                 ) {
-                    Text("Process Return")
+                    Text(if (mode == 0) "Process Full Return" else "Return Selected")
                 }
             },
             dismissButton = {
@@ -311,13 +430,18 @@ fun CreditNotesScreen(
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cur = shop.currency
     var filter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Returned/Refund, 2 = Credit Due
 
     val returnedNotes = remember(invoices) {
-        invoices.filter { it.status == InvoiceStatus.RETURNED.name || it.status == InvoiceStatus.CANCELLED.name }
+        invoices.filter {
+            it.status == InvoiceStatus.RETURNED.name ||
+                it.status == InvoiceStatus.CANCELLED.name ||
+                it.status == InvoiceStatus.PARTIAL_RETURN.name
+        }
     }
     val creditBills = remember(invoices) {
         invoices.filter {
@@ -342,7 +466,7 @@ fun CreditNotesScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        SubScreenHeader("Credit Notes", onBack)
+        SubScreenHeader(strings.creditNotes, onBack)
 
         Column(
             modifier = Modifier
@@ -406,7 +530,9 @@ fun CreditNotesScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(list, key = { it.id }) { inv ->
-                    val isReturn = inv.status == InvoiceStatus.RETURNED.name || inv.status == InvoiceStatus.CANCELLED.name
+                    val isReturn = inv.status == InvoiceStatus.RETURNED.name ||
+                        inv.status == InvoiceStatus.CANCELLED.name ||
+                        inv.status == InvoiceStatus.PARTIAL_RETURN.name
                     val noteAmount = if (isReturn) inv.grandTotal else inv.creditAmount
                     val noteTitle = if (isReturn) "CN-${inv.invoiceNumber}" else "CR-${inv.invoiceNumber}"
 

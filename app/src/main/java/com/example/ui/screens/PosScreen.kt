@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -855,7 +856,8 @@ fun PosScreen(
                     completedInvoice = inv
                     if (shop.autoPrint && PrinterType.safeValueOf(shop.printerType) != PrinterType.NONE) {
                         scope.launch {
-                            val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, cart.selectedCustomer?.let { it.outstandingBalance + inv.creditAmount })
+                            val logo = com.example.hardware.LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+                            val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, cart.selectedCustomer?.let { it.outstandingBalance + inv.creditAmount }, logo)
                             EscPosPrinter.sendRawBytes(
                                 context,
                                 PrinterType.safeValueOf(shop.printerType),
@@ -873,7 +875,8 @@ fun PosScreen(
 
     // Sale Complete Receipt Dialog
     completedInvoice?.let { inv ->
-        val custBal = customers.firstOrNull { it.id == inv.customerId }?.outstandingBalance
+        val matchedCustomer = customers.firstOrNull { it.id == inv.customerId }
+        val custBal = matchedCustomer?.outstandingBalance
         AlertDialog(
             onDismissRequest = { completedInvoice = null },
             icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(36.dp)) },
@@ -889,7 +892,8 @@ fun PosScreen(
                     Button(
                         onClick = {
                             scope.launch {
-                                val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, custBal)
+                                val logo = com.example.hardware.LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+                                val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, custBal, logo)
                                 EscPosPrinter.sendRawBytes(
                                     context,
                                     PrinterType.safeValueOf(shop.printerType),
@@ -908,6 +912,22 @@ fun PosScreen(
                         Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(strings.printReceipt)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            com.example.hardware.LocalMediaHelper.shareReceiptViaWhatsApp(
+                                context,
+                                shop,
+                                inv,
+                                matchedCustomer?.phone
+                            ).onSuccess { onReceiptShared() }
+                                .onFailure { onNotify(it.localizedMessage ?: "WhatsApp not available") }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("receipt_whatsapp_button")
+                    ) {
+                        Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusSuccess)
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.sendWhatsApp)
                     }
                     OutlinedButton(
                         onClick = {

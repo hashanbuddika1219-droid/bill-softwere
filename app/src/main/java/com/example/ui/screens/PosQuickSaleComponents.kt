@@ -59,6 +59,7 @@ fun QuickSaleGridTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val strokeColor = InkSecondary.copy(alpha = 0.55f)
     Surface(
         onClick = onClick,
@@ -90,13 +91,13 @@ fun QuickSaleGridTile(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Quick Sale",
+                    text = strings.quickSale,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = InkPrimary,
                     maxLines = 1
                 )
                 Text(
-                    text = "Type a price",
+                    text = strings.typePrice,
                     style = MaterialTheme.typography.bodyMedium,
                     color = InkSecondary,
                     maxLines = 2
@@ -115,6 +116,7 @@ fun PosProductGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val cleanUnit = UnitUtils.normalizeUnit(product.unit)
     val isMeasured = UnitUtils.isWeightOrVolumeOrLength(cleanUnit)
     val stockColor = when {
@@ -125,7 +127,7 @@ fun PosProductGridCard(
     val borderColor = if (inCartQty > 0) BrandTeal else BorderHairline
     val bgColor = if (inCartQty > 0) BrandTealContainer else MaterialTheme.colorScheme.surface
     val priceText = if (isMeasured) "${formatPlainMoney(price)}/$cleanUnit" else formatPlainMoney(price)
-    val stockText = "${formatQty(product.stockQty)} left"
+    val stockText = "${formatQty(product.stockQty)} ${strings.leftLabel}"
 
     Surface(
         onClick = onClick,
@@ -219,11 +221,11 @@ fun QuickSaleDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text("Quick Sale") },
+        title = { Text(strings.quickSale) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Type a price to add an instant item to the bill.",
+                    text = "${strings.typePrice} to add an instant item to the bill.",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkSecondary
                 )
@@ -251,7 +253,7 @@ fun QuickSaleDialog(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("Item label (optional)") },
-                    placeholder = { Text("Quick Sale") },
+                    placeholder = { Text(strings.quickSale) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -267,7 +269,7 @@ fun QuickSaleDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val label = note.trim().ifBlank { "Quick Sale" }
+                    val label = note.trim().ifBlank { strings.quickSale }
                     onAdd(label, priceVal)
                 },
                 enabled = priceVal > 0.0,

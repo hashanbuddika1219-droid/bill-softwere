@@ -13,10 +13,12 @@ import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
@@ -432,8 +434,9 @@ class SmartShopRepository(
                 .map { snap ->
                     snap.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                        .take(200)
+                        .take(150)
                 }
+                .flowOn(Dispatchers.Default)
                 .logFirestoreErrors(uid, "shops/$shopId/stockMovements")
         )
     }
@@ -449,7 +452,9 @@ class SmartShopRepository(
                 .map { snap ->
                     snap.toObjects(Invoice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .take(400)
                 }
+                .flowOn(Dispatchers.Default)
                 .logFirestoreErrors(uid, "shops/$shopId/invoices")
         )
     }
@@ -532,7 +537,8 @@ class SmartShopRepository(
         heldBillIdToDelete: String?
     ): Result<Invoice> {
         val invoiceId = newId("inv")
-        val invNum = "INV-${SimpleDateFormat("yyMMdd-HHmm", Locale.US).format(Date())}-${UUID.randomUUID().toString().take(3).uppercase(Locale.US)}"
+        val nextBillSeq = (shop.lastBillNumber + 1L).coerceAtLeast(1L)
+        val invNum = "INV-${nextBillSeq.toString().padStart(4, '0')}"
         return try {
             val uid = requireUid()
             require(items.isNotEmpty()) { "Cart cannot be empty" }
@@ -544,6 +550,14 @@ class SmartShopRepository(
             val batch = db.batch()
             val shopRef = db.collection("shops").document(shop.id)
             val invRef = shopRef.collection("invoices").document(invoiceId)
+            // Atomically increment sequential bill counter (works offline too)
+            batch.update(
+                shopRef,
+                mapOf(
+                    "lastBillNumber" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
 
             val invPayload = mutableMapOf<String, Any?>(
                 "shopId" to shop.id,
@@ -793,6 +807,119 @@ class SmartShopRepository(
                 "actorName" to actorName.take(120),
                 "action" to "INVOICE_${newStatus.name}",
                 "details" to "${invoice.invoiceNumber}: $reason".take(400),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+    }
+
+    suspend fun returnInvoiceItems(
+        shop: Shop,
+        invoice: Invoice,
+        returnQtysByIndex: Map<Int, Double>,
+        reason: String,
+        actorName: String,
+        customer: Customer?
+    ): Result<Unit> = runSafeWrite("shops/${shop.id}/invoices/${invoice.id}") { uid ->
+        val originalItems = invoice.parsedItems()
+        val selected = originalItems.mapIndexedNotNull { idx, item ->
+            val rQty = (returnQtysByIndex[idx] ?: 0.0).coerceIn(0.0, item.qty)
+            if (rQty > 0.0001) item to rQty else null
+        }
+        require(selected.isNotEmpty()) { "Select at least one item quantity to return." }
+
+        val returnedTotal = selected.sumOf { (item, rQty) ->
+            val ratio = if (item.qty > 0.0) rQty / item.qty else 0.0
+            (item.total * ratio).coerceAtLeast(0.0)
+        }
+        val allReturned = originalItems.indices.all { idx ->
+            val item = originalItems[idx]
+            val rQty = returnQtysByIndex[idx] ?: 0.0
+            rQty >= item.qty - 0.0005
+        }
+        val newStatus = if (allReturned) InvoiceStatus.RETURNED else InvoiceStatus.PARTIAL_RETURN
+        val summaryNote = buildString {
+            if (invoice.notes.isNotBlank()) append("${invoice.notes} | ")
+            append(if (allReturned) "Full return: " else "Partial return: ")
+            append(selected.joinToString(", ") { "${it.first.name} ×${com.example.ui.components.UnitUtils.formatQtyClean(it.second)}" })
+            if (reason.isNotBlank()) append(" (${reason.trim()})")
+        }.take(300)
+
+        val batch = db.batch()
+        val shopRef = db.collection("shops").document(shop.id)
+        batch.update(
+            shopRef.collection("invoices").document(invoice.id),
+            mapOf(
+                "status" to newStatus.name,
+                "notes" to summaryNote,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+
+        selected.filter { it.first.productId.isNotBlank() }.forEach { (line, rQty) ->
+            batch.update(
+                shopRef.collection("products").document(line.productId),
+                mapOf(
+                    "stockQty" to FieldValue.increment(rQty),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                shopRef.collection("stockMovements").document(newId("mov")),
+                mapOf(
+                    "shopId" to shop.id,
+                    "ownerId" to shop.ownerId,
+                    "memberUids" to shop.memberUids,
+                    "productId" to line.productId,
+                    "productName" to line.name.take(160),
+                    "type" to MovementType.RETURN.name,
+                    "qtyDelta" to rQty,
+                    "reason" to "${newStatus.name} ${invoice.invoiceNumber}: $reason".take(240),
+                    "referenceId" to invoice.id,
+                    "actorName" to actorName.take(120),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+
+        val creditReduction = minOf(invoice.creditAmount, returnedTotal)
+        if (customer != null && creditReduction > 0.01) {
+            batch.update(
+                shopRef.collection("customers").document(customer.id),
+                mapOf(
+                    "outstandingBalance" to FieldValue.increment(-creditReduction),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                shopRef.collection("ledgerEntries").document(newId("led")),
+                mapOf(
+                    "shopId" to shop.id,
+                    "ownerId" to shop.ownerId,
+                    "memberUids" to shop.memberUids,
+                    "partyType" to "CUSTOMER",
+                    "partyId" to customer.id,
+                    "partyName" to customer.name.take(140),
+                    "entryType" to "RETURN_CREDIT",
+                    "amount" to creditReduction,
+                    "balanceAfter" to (customer.outstandingBalance - creditReduction),
+                    "reference" to invoice.invoiceNumber,
+                    "notes" to summaryNote,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+
+        batch.set(
+            shopRef.collection("auditLogs").document(newId("log")),
+            mapOf(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "actorUid" to uid,
+                "actorName" to actorName.take(120),
+                "action" to "INVOICE_${newStatus.name}",
+                "details" to "${invoice.invoiceNumber}: $summaryNote".take(400),
                 "createdAt" to FieldValue.serverTimestamp()
             )
         )

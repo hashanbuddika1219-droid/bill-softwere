@@ -21,12 +21,16 @@ class ShopPreferences(private val context: Context) {
     private fun keyActiveShopId(userId: String) = stringPreferencesKey("active_shop_id_$userId")
     private fun keyHideGetStarted(shopId: String) = booleanPreferencesKey("hide_get_started_$shopId")
     private fun keyReceiptShared(shopId: String) = booleanPreferencesKey("receipt_shared_$shopId")
+    private val keyDailySummary = booleanPreferencesKey("daily_summary_enabled")
 
     val languageFlow: Flow<AppLanguage> = context.applicationContext.smartShopDataStore.data
         .map { prefs -> AppLanguage.fromCode(prefs[keyLanguage]) }
 
     val posGridModeFlow: Flow<Boolean> = context.applicationContext.smartShopDataStore.data
         .map { prefs -> prefs[keyPosGridMode] ?: true }
+
+    val dailySummaryEnabledFlow: Flow<Boolean> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyDailySummary] ?: false }
 
     fun activeShopIdFlow(userId: String): Flow<String> = context.applicationContext.smartShopDataStore.data
         .map { prefs -> prefs[keyActiveShopId(userId)] ?: "" }
@@ -52,6 +56,12 @@ class ShopPreferences(private val context: Context) {
     suspend fun setPosGridMode(isGrid: Boolean) {
         context.applicationContext.smartShopDataStore.edit { prefs ->
             prefs[keyPosGridMode] = isGrid
+        }
+    }
+
+    suspend fun setDailySummaryEnabled(enabled: Boolean) {
+        context.applicationContext.smartShopDataStore.edit { prefs ->
+            prefs[keyDailySummary] = enabled
         }
     }
 

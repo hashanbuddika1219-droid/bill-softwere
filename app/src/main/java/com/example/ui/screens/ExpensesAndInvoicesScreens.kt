@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -309,10 +310,11 @@ fun InvoicesScreen(
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val matchedCustomer = customers.firstOrNull { it.id == inv.customerId }
                                 OutlinedButton(onClick = {
                                     scope.launch {
-                                        val bal = customers.firstOrNull { it.id == inv.customerId }?.outstandingBalance
-                                        val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, bal)
+                                        val logo = com.example.hardware.LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+                                        val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, matchedCustomer?.outstandingBalance, logo)
                                         EscPosPrinter.sendRawBytes(
                                             context, PrinterType.safeValueOf(shop.printerType),
                                             shop.printerAddress, shop.printerPort.toInt(), bytes
@@ -331,6 +333,16 @@ fun InvoicesScreen(
                                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("PDF")
+                                }
+                                IconButton(onClick = {
+                                    com.example.hardware.LocalMediaHelper.shareReceiptViaWhatsApp(
+                                        context,
+                                        shop,
+                                        inv,
+                                        matchedCustomer?.phone
+                                    ).onFailure { onNotify(it.localizedMessage ?: "WhatsApp not available") }
+                                }) {
+                                    Icon(Icons.Default.Chat, contentDescription = strings.sendWhatsApp, tint = StatusSuccess)
                                 }
                                 if (canMutate && permissions.canCancelBills) {
                                     TextButton(onClick = { actionTarget = inv to true }) {

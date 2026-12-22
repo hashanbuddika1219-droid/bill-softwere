@@ -106,12 +106,12 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
-private val NAV_ITEMS = listOf(
-    Triple("Home", Icons.Filled.Home, Icons.Outlined.Home),
-    Triple("Sell", Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
-    Triple("Items", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-    Triple("Reports", Icons.Filled.Assessment, Icons.Outlined.Assessment),
-    Triple("More", Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
+private val NAV_ICONS = listOf(
+    Icons.Filled.Home to Icons.Outlined.Home,
+    Icons.Filled.PointOfSale to Icons.Outlined.PointOfSale,
+    Icons.Filled.Inventory2 to Icons.Outlined.Inventory2,
+    Icons.Filled.Assessment to Icons.Outlined.Assessment,
+    Icons.Filled.MoreHoriz to Icons.Outlined.MoreHoriz
 )
 
 @ExperimentalGetImage
@@ -222,6 +222,15 @@ private fun AuthenticatedSmartShopApp(
 
     CompositionLocalProvider(LocalAppStrings provides stringsFor(language)) {
         val strings = LocalAppStrings.current
+        val navItems = remember(strings) {
+            listOf(
+                Triple(strings.navHome, NAV_ICONS[0].first, NAV_ICONS[0].second),
+                Triple(strings.navSell, NAV_ICONS[1].first, NAV_ICONS[1].second),
+                Triple(strings.navItems, NAV_ICONS[2].first, NAV_ICONS[2].second),
+                Triple(strings.navReports, NAV_ICONS[3].first, NAV_ICONS[3].second),
+                Triple(strings.navMore, NAV_ICONS[4].first, NAV_ICONS[4].second)
+            )
+        }
         val shop = activeShop
 
         if (shop == null && !showShopPicker && shopsLoadState is ShopsLoadState.Loading) {
@@ -332,7 +341,7 @@ private fun AuthenticatedSmartShopApp(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     tonalElevation = 0.dp
                                 ) {
-                                    NAV_ITEMS.forEachIndexed { idx, (label, filled, outlined) ->
+                                    navItems.forEachIndexed { idx, (label, filled, outlined) ->
                                         NavigationBarItem(
                                             selected = selectedTab == idx,
                                             alwaysShowLabel = true,
@@ -370,7 +379,7 @@ private fun AuthenticatedSmartShopApp(
                     ) {
                         if (useRail) {
                             NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                                NAV_ITEMS.forEachIndexed { idx, (label, filled, outlined) ->
+                                navItems.forEachIndexed { idx, (label, filled, outlined) ->
                                     NavigationRailItem(
                                         selected = selectedTab == idx,
                                         onClick = {
@@ -583,7 +592,7 @@ private fun SellTabHost(
         onOpenScanner = onOpenScanner,
         confirmScanMode = confirmScanMode,
         onToggleConfirmScanMode = viewModel::toggleConfirmScanMode,
-        nextBillNumber = invoiceCount + 1,
+        nextBillNumber = (shop.lastBillNumber + 1L).toInt().coerceAtLeast(invoiceCount + 1),
         isGridMode = posGridMode,
         onToggleGridMode = { viewModel.setPosGridMode(!posGridMode) },
         onReceiptShared = viewModel::markReceiptShared,
@@ -681,6 +690,8 @@ private fun MoreTabHost(
     val allShopsAdmin by viewModel.adminAllShops.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val releaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
+    val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
+    val dailySummaryEnabled by viewModel.dailySummaryEnabled.collectAsStateWithLifecycle()
 
     MoreScreen(
         currentRoute = currentRoute,
@@ -703,6 +714,7 @@ private fun MoreTabHost(
         language = language,
         onLanguageChange = viewModel::setLanguage,
         onReturnOrCancel = viewModel::returnOrCancelInvoice,
+        onReturnInvoiceItems = viewModel::returnInvoiceItems,
         onAddExpense = viewModel::addExpense,
         onDeleteExpense = viewModel::deleteExpense,
         onSaveCustomer = viewModel::saveCustomer,
@@ -724,6 +736,10 @@ private fun MoreTabHost(
         onCheckForUpdates = { viewModel.checkForAppUpdate() },
         onAdjustStock = viewModel::adjustStock,
         onOpenAddItem = onOpenAddItem,
+        metrics = metrics,
+        dailySummaryEnabled = dailySummaryEnabled,
+        onToggleDailySummary = viewModel::setDailySummaryEnabled,
+        onRestoreBackup = viewModel::restoreFromBackup,
         onSwitchShop = onSwitchShop,
         onSignOut = onSignOut,
         onNotify = onNotify

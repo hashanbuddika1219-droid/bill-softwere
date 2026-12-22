@@ -128,6 +128,7 @@ fun MoreScreen(
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
     onReturnOrCancel: (Invoice, Boolean, String) -> Unit,
+    onReturnInvoiceItems: (Invoice, Map<Int, Double>, String) -> Unit = { _, _, _ -> },
     onAddExpense: (ExpenseCategory, String, Double, String) -> Unit,
     onDeleteExpense: (String) -> Unit,
     onSaveCustomer: (String?, String, String, String, Double) -> Unit = { _, _, _, _, _ -> },
@@ -149,6 +150,10 @@ fun MoreScreen(
     onCheckForUpdates: () -> Unit = {},
     onAdjustStock: (Product, Double, String) -> Unit = { _, _, _ -> },
     onOpenAddItem: () -> Unit = {},
+    metrics: com.example.ui.viewmodel.DashboardMetrics = com.example.ui.viewmodel.DashboardMetrics(),
+    dailySummaryEnabled: Boolean = false,
+    onToggleDailySummary: (Boolean) -> Unit = {},
+    onRestoreBackup: (com.example.export.BackupRestoreData) -> Unit = {},
     onSwitchShop: () -> Unit,
     onSignOut: () -> Unit,
     onNotify: (String) -> Unit
@@ -166,7 +171,13 @@ fun MoreScreen(
                 shop, invoices, customers, permissions, { onNavigate(MoreRoute.HUB) }, onReturnOrCancel, onNotify
             )
             MoreRoute.SALES_RETURN -> SalesReturnScreen(
-                shop, invoices, permissions, { onNavigate(MoreRoute.HUB) }, onReturnOrCancel, onNotify
+                shop = shop,
+                invoices = invoices,
+                permissions = permissions,
+                onBack = { onNavigate(MoreRoute.HUB) },
+                onReturnBill = onReturnOrCancel,
+                onReturnItems = onReturnInvoiceItems,
+                onNotify = onNotify
             )
             MoreRoute.CREDIT_NOTES -> CreditNotesScreen(
                 shop, invoices, customers, { onNavigate(MoreRoute.HUB) }, onNotify
@@ -282,7 +293,24 @@ fun MoreScreen(
                 shop, openShift, shifts, { onNavigate(MoreRoute.HUB) }, onOpenShift, onCloseShift
             )
             MoreRoute.SETTINGS -> ShopSettingsScreen(
-                shop, products, language, onLanguageChange, { onNavigate(MoreRoute.HUB) }, onSaveShopSettings, onNotify, onCheckForUpdates
+                shop = shop,
+                products = products,
+                language = language,
+                onLanguageChange = onLanguageChange,
+                onBack = { onNavigate(MoreRoute.HUB) },
+                onSave = onSaveShopSettings,
+                onNotify = onNotify,
+                onCheckForUpdates = onCheckForUpdates,
+                customers = customers,
+                suppliers = suppliers,
+                invoices = invoices,
+                purchases = purchases,
+                expenses = expenses,
+                shifts = shifts,
+                metrics = metrics,
+                dailySummaryEnabled = dailySummaryEnabled,
+                onToggleDailySummary = onToggleDailySummary,
+                onRestoreBackup = onRestoreBackup
             )
             MoreRoute.SUPER_ADMIN -> SuperAdminScreen(
                 allShopsForAdmin, releaseConfig, { onNavigate(MoreRoute.HUB) }, onAdminUpdateSubscription, onPublishRelease
@@ -317,24 +345,24 @@ fun MoreScreen(
                     }
 
                     // Primary Sales & Billing Group
-                    item { MoreCleanRow(Icons.Default.Receipt, "Bills", "hub_invoices") { onNavigate(MoreRoute.INVOICES) } }
-                    item { MoreCleanRow(Icons.Default.AssignmentReturn, "Sales Return", "hub_sales_return") { onNavigate(MoreRoute.SALES_RETURN) } }
-                    item { MoreCleanRow(Icons.Default.RequestQuote, "Credit Notes", "hub_credit_notes") { onNavigate(MoreRoute.CREDIT_NOTES) } }
+                    item { MoreCleanRow(Icons.Default.Receipt, strings.bills, "hub_invoices") { onNavigate(MoreRoute.INVOICES) } }
+                    item { MoreCleanRow(Icons.Default.AssignmentReturn, strings.salesReturn, "hub_sales_return") { onNavigate(MoreRoute.SALES_RETURN) } }
+                    item { MoreCleanRow(Icons.Default.RequestQuote, strings.creditNotes, "hub_credit_notes") { onNavigate(MoreRoute.CREDIT_NOTES) } }
 
                     // Purchases and expenses
-                    item { MoreSectionHeading("Purchases and expenses") }
-                    item { MoreCleanRow(Icons.Default.AddShoppingCart, "New purchase", "hub_new_purchase") { onNavigate(MoreRoute.NEW_PURCHASE) } }
-                    item { MoreCleanRow(Icons.Default.ReceiptLong, "Purchase Bill", "hub_purchase_bill") { onNavigate(MoreRoute.PURCHASE_BILLS) } }
-                    item { MoreCleanRow(Icons.Default.PostAdd, "Add expense", "hub_add_expense") { onNavigate(MoreRoute.ADD_EXPENSE) } }
-                    item { MoreCleanRow(Icons.Default.MoneyOff, "Expenses", "hub_expenses") { onNavigate(MoreRoute.EXPENSES) } }
+                    item { MoreSectionHeading(strings.purchasesExpensesSection) }
+                    item { MoreCleanRow(Icons.Default.AddShoppingCart, strings.newPurchase, "hub_new_purchase") { onNavigate(MoreRoute.NEW_PURCHASE) } }
+                    item { MoreCleanRow(Icons.Default.ReceiptLong, strings.purchaseBill, "hub_purchase_bill") { onNavigate(MoreRoute.PURCHASE_BILLS) } }
+                    item { MoreCleanRow(Icons.Default.PostAdd, strings.addExpense, "hub_add_expense") { onNavigate(MoreRoute.ADD_EXPENSE) } }
+                    item { MoreCleanRow(Icons.Default.MoneyOff, strings.expenses, "hub_expenses") { onNavigate(MoreRoute.EXPENSES) } }
 
                     // People
-                    item { MoreSectionHeading("People") }
-                    item { MoreCleanRow(Icons.Default.People, "Customers", "hub_customers") { onNavigate(MoreRoute.CUSTOMERS) } }
-                    item { MoreCleanRow(Icons.Default.LocalShipping, "Suppliers", "hub_suppliers") { onNavigate(MoreRoute.SUPPLIERS) } }
+                    item { MoreSectionHeading(strings.peopleSection) }
+                    item { MoreCleanRow(Icons.Default.People, strings.customers, "hub_customers") { onNavigate(MoreRoute.CUSTOMERS) } }
+                    item { MoreCleanRow(Icons.Default.LocalShipping, strings.suppliers, "hub_suppliers") { onNavigate(MoreRoute.SUPPLIERS) } }
 
                     // Shop & System
-                    item { MoreSectionHeading("Shop & system") }
+                    item { MoreSectionHeading(strings.shopSystemSection) }
                     item { MoreCleanRow(Icons.Default.PointOfSale, strings.shiftsAndDrawer, "hub_shifts", trailingText = if (openShift != null) "Open" else null) { onNavigate(MoreRoute.SHIFTS) } }
                     item { MoreCleanRow(Icons.Default.Print, strings.printerSetup, "hub_printer") { onNavigate(MoreRoute.PRINTER) } }
                     item { MoreCleanRow(Icons.Default.Group, strings.staffAndRoles, "hub_staff") { onNavigate(MoreRoute.STAFF) } }
@@ -346,34 +374,34 @@ fun MoreScreen(
                     }
 
                     // App Section (matching Bille layout + WhatsApp Support 0783180598)
-                    item { MoreSectionHeading("App") }
+                    item { MoreSectionHeading(strings.appSection) }
                     item {
                         MoreCleanRow(
                             icon = Icons.Default.WorkspacePremium,
-                            title = "Unlock SmartShop Pro",
+                            title = strings.unlockPro,
                             tag = "hub_pro_plan",
                             trailingText = shop.subscriptionStatus
                         ) { showPlanDialog = true }
                     }
                     item {
-                        MoreCleanRow(Icons.Default.AddCircleOutline, "Add Item", "hub_add_item") {
+                        MoreCleanRow(Icons.Default.AddCircleOutline, strings.addItem, "hub_add_item") {
                             onOpenAddItem()
                         }
                     }
                     item {
-                        MoreCleanRow(Icons.Default.Inventory2, "Update stock", "hub_update_stock") {
+                        MoreCleanRow(Icons.Default.Inventory2, strings.updateStock, "hub_update_stock") {
                             onNavigate(MoreRoute.UPDATE_STOCK)
                         }
                     }
                     item {
-                        MoreCleanRow(Icons.Default.Settings, "Settings", "hub_settings") {
+                        MoreCleanRow(Icons.Default.Settings, strings.settingsLabel, "hub_settings") {
                             onNavigate(MoreRoute.SETTINGS)
                         }
                     }
                     item {
                         MoreCleanRow(
                             icon = Icons.Default.SupportAgent,
-                            title = "Help & Support",
+                            title = strings.helpSupport,
                             tag = "hub_help_support",
                             trailingText = "WhatsApp"
                         ) {

@@ -136,27 +136,28 @@ fun DashboardScreen(
     val cur = shop.currency
     var showProfitTab by remember { mutableStateOf(false) }
 
-    val greeting = remember {
+    val greeting = remember(strings) {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-            in 5..11 -> "Good morning"
-            in 12..16 -> "Good afternoon"
-            else -> "Good evening"
+            in 5..11 -> strings.goodMorning
+            in 12..16 -> strings.goodAfternoon
+            else -> strings.goodEvening
         }
     }
 
     val receiptDone = receiptShared || PrinterType.safeValueOf(shop.printerType) != PrinterType.NONE
     val businessDetailsDone = shop.address.isNotBlank() || shop.phone.isNotBlank()
     val checklistSteps = remember(
+        strings,
         metrics.totalProducts,
         metrics.totalInvoices,
         receiptDone,
         businessDetailsDone
     ) {
         listOf(
-            ChecklistStep("item", "Add an item", metrics.totalProducts > 0, onOpenInventory),
-            ChecklistStep("sale", "Make your first sale", metrics.totalInvoices > 0, onOpenPos),
-            ChecklistStep("receipt", "Print or share a receipt", receiptDone, onOpenPrinter),
-            ChecklistStep("details", "Add business details", businessDetailsDone, onOpenSettings)
+            ChecklistStep("item", strings.addAnItem, metrics.totalProducts > 0, onOpenInventory),
+            ChecklistStep("sale", strings.makeFirstSale, metrics.totalInvoices > 0, onOpenPos),
+            ChecklistStep("receipt", strings.printOrShareReceipt, receiptDone, onOpenPrinter),
+            ChecklistStep("details", strings.addBusinessDetails, businessDetailsDone, onOpenSettings)
         )
     }
     val completedStepsCount = checklistSteps.count { it.done }
@@ -204,7 +205,7 @@ fun DashboardScreen(
                     ) {
                         Icon(
                             Icons.Default.SupportAgent,
-                            contentDescription = "Help & Support",
+                            contentDescription = strings.helpSupport,
                             tint = InkPrimary
                         )
                     }
@@ -260,7 +261,7 @@ fun DashboardScreen(
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "New sale",
+                    text = strings.newSale,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1
                 )
@@ -294,17 +295,17 @@ fun DashboardScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Cash register",
+                                text = strings.cashRegister,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = if (openShift != null) "Cash in hand • Shift open" else "Cash in hand • Today",
+                                text = if (openShift != null) "${strings.cashInHand} • Shift open" else strings.cashInHand,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InkSecondary
                             )
                         }
                         Text(
-                            text = "View cash ledger",
+                            text = strings.viewCashLedger,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                             color = BrandTeal,
                             modifier = Modifier
@@ -567,6 +568,7 @@ private fun HeroSalesProfitCard(
     showProfit: Boolean,
     onSelectTab: (Boolean) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val billWord = if (metrics.todayBillCount == 1) "BILL" else "BILLS"
 
     Surface(
@@ -591,7 +593,7 @@ private fun HeroSalesProfitCard(
                         .padding(4.dp)
                 ) {
                     SegmentedHeroTab(
-                        label = "Sales",
+                        label = strings.salesTab,
                         selected = !showProfit,
                         onClick = { onSelectTab(false) },
                         modifier = Modifier
@@ -599,7 +601,7 @@ private fun HeroSalesProfitCard(
                             .testTag("hero_tab_sales")
                     )
                     SegmentedHeroTab(
-                        label = "Profit",
+                        label = strings.profitTab,
                         selected = showProfit,
                         onClick = { onSelectTab(true) },
                         modifier = Modifier
@@ -656,7 +658,7 @@ private fun HeroSalesProfitCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isProfit) "TODAY'S NET PROFIT" else "TODAY'S SALES",
+                                text = if (isProfit) strings.todaysProfitHeader else strings.todaysSalesHeader,
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     letterSpacing = 1.1.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -796,6 +798,7 @@ private fun GetStartedChecklistCard(
     completedCount: Int,
     onHide: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val targetSweep = if (steps.isEmpty()) 0f else (completedCount.toFloat() / steps.size.toFloat()) * 360f
     val animatedSweep by animateFloatAsState(
         targetValue = targetSweep,
@@ -843,7 +846,7 @@ private fun GetStartedChecklistCard(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Get started",
+                        text = strings.getStarted,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
@@ -853,7 +856,7 @@ private fun GetStartedChecklistCard(
                     )
                 }
                 TextButton(onClick = onHide, modifier = Modifier.testTag("hide_get_started_button")) {
-                    Text("Hide", color = BrandTeal)
+                    Text(strings.hideLabel, color = BrandTeal)
                 }
             }
 
