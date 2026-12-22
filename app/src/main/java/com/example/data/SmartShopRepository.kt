@@ -1,0 +1,798 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+object FirestoreProvider {
+    @Volatile
+    private var instance: FirebaseFirestore? = null
+
+    fun get(context: Context): FirebaseFirestore {
+        return instance ?: synchronized(this) {
+            instance ?: run {
+                val appCtx = context.applicationContext
+                val dbId = appCtx.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                try {
+                    val settings = FirebaseFirestoreSettings.Builder()
+                        .setLocalCacheSettings(
+                            PersistentCacheSettings.newBuilder()
+                                .setSizeBytes(FirebaseFirestoreSettings.CACHE_SIZE_UNLIMITED)
+                                .build()
+                        )
+                        .build()
+                    db.firestoreSettings = settings
+                } catch (_: IllegalStateException) {
+                    // Settings already locked after first access
+                }
+                instance = db
+                db
+            }
+        }
+    }
+}
+
+class SmartShopRepository(
+    internal val db: FirebaseFirestore,
+    internal val auth: FirebaseAuth = FirebaseAuth.getInstance()
+) {
+    constructor(context: Context) : this(FirestoreProvider.get(context))
+
+    internal fun requireUid(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    internal fun newId(prefix: String): String =
+        "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
+    internal fun <T> Flow<T>.logFirestoreErrors(uid: String, path: String, op: OperationType = OperationType.LIST): Flow<T> =
+        this.catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            val root = fsError ?: (error as? Exception)
+            if (root != null && auth.currentUser?.uid == uid) {
+                handleFirestoreError(root, op, path)
+            }
+            throw error
+        }
+
+    // ---------- User Profile ----------
+    suspend fun ensureUserProfile(languageCode: String): Result<UserProfile> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val user = auth.currentUser!!
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "email" to (user.email ?: ""),
+                    "displayName" to (user.displayName ?: user.email?.substringBefore("@") ?: "Shop Owner"),
+                    "language" to if (languageCode == "si") "si" else "en",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+                Result.success(
+                    UserProfile(
+                        id = uid,
+                        userId = uid,
+                        email = user.email ?: "",
+                        displayName = payload["displayName"] as String,
+                        language = payload["language"] as String
+                    )
+                )
+            } else {
+                val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: UserProfile(id = uid, userId = uid)
+                Result.success(profile)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserLanguage(languageCode: String): Result<Unit> = runSafeWrite("users/${auth.currentUser?.uid}") { uid ->
+        db.collection("users").document(uid).update(
+            mapOf(
+                "language" to if (languageCode == "si") "si" else "en",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun updateActiveShop(shopId: String): Result<Unit> = runSafeWrite("users/${auth.currentUser?.uid}") { uid ->
+        db.collection("users").document(uid).update(
+            mapOf(
+                "activeShopId" to shopId,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    // ---------- Multi-Shop Tenants ----------
+    fun observeMyShops(): Flow<List<Shop>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("shops")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Shop::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, "shops")
+        )
+    }
+
+    fun observeAllShopsForAdmin(): Flow<List<Shop>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("shops")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Shop::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, "shops")
+        )
+    }
+
+    suspend fun createShop(
+        name: String,
+        businessType: BusinessType,
+        address: String,
+        phone: String,
+        currency: String
+    ): Result<String> {
+        val shopId = newId("shop")
+        return try {
+            val uid = requireUid()
+            val cleanName = name.trim().take(120)
+            require(cleanName.isNotEmpty()) { "Shop name is required" }
+            val user = auth.currentUser
+            val trialEnd = Timestamp(Date(System.currentTimeMillis() + 14L * 86_400_000L))
+            val shopData = mapOf(
+                "ownerId" to uid,
+                "memberUids" to listOf(uid),
+                "name" to cleanName,
+                "businessType" to businessType.name,
+                "address" to address.trim().take(300),
+                "phone" to phone.trim().take(40),
+                "currency" to currency.trim().ifBlank { "LKR" }.take(12),
+                "taxRate" to 0.0,
+                "receiptHeader" to cleanName,
+                "receiptFooter" to "Thank you for shopping with us!",
+                "paperWidthMm" to 58L,
+                "autoPrint" to false,
+                "printerType" to PrinterType.NONE.name,
+                "printerName" to "",
+                "printerAddress" to "",
+                "printerPort" to 9100L,
+                "subscriptionStatus" to SubscriptionStatus.TRIAL.name,
+                "subscriptionPlan" to SubscriptionPlan.PRO.name,
+                "trialEndsAt" to trialEnd,
+                "staffCount" to 1L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val ownerStaffData = mapOf(
+                "shopId" to shopId,
+                "ownerId" to uid,
+                "memberUids" to listOf(uid),
+                "userUid" to uid,
+                "name" to (user?.displayName ?: "Owner").take(120),
+                "email" to (user?.email ?: "").take(200),
+                "role" to StaffRole.OWNER.name,
+                "canOverridePrice" to true,
+                "canCancelBills" to true,
+                "canDeleteProducts" to true,
+                "canManageStock" to true,
+                "canViewReports" to true,
+                "canManageExpenses" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            // Create shop first so parent-gate exists() check passes for staff record
+            db.collection("shops").document(shopId).set(shopData).await()
+            db.collection("shops").document(shopId).collection("staff").document(uid).set(ownerStaffData).await()
+            db.collection("users").document(uid).set(
+                mapOf("activeShopId" to shopId, "updatedAt" to FieldValue.serverTimestamp()),
+                SetOptions.merge()
+            ).await()
+            Result.success(shopId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "shops/$shopId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateShopSettings(shopId: String, updates: Map<String, Any>): Result<Unit> =
+        runSafeWrite("shops/$shopId") {
+            val payload = updates.toMutableMap().apply {
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("shops").document(shopId).update(payload).await()
+        }
+
+    suspend fun adminUpdateShopSubscription(
+        shopId: String,
+        status: SubscriptionStatus,
+        plan: SubscriptionPlan,
+        trialEndsAt: Timestamp?
+    ): Result<Unit> = runSafeWrite("shops/$shopId") {
+        val payload = mutableMapOf<String, Any>(
+            "subscriptionStatus" to status.name,
+            "subscriptionPlan" to plan.name,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (trialEndsAt != null) payload["trialEndsAt"] = trialEndsAt
+        db.collection("shops").document(shopId).update(payload).await()
+    }
+
+    // ---------- Products ----------
+    fun observeProducts(shopId: String): Flow<List<Product>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("shops").document(shopId).collection("products")
+                .whereEqualTo("shopId", shopId)
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.name.lowercase(Locale.getDefault()) }
+                }
+                .logFirestoreErrors(uid, "shops/$shopId/products")
+        )
+    }
+
+    suspend fun upsertProduct(
+        shop: Shop,
+        existingId: String?,
+        name: String,
+        barcode: String,
+        sku: String,
+        category: String,
+        brand: String,
+        purchasePrice: Double,
+        sellingPrice: Double,
+        wholesalePrice: Double,
+        stockQty: Double,
+        minStock: Double,
+        maxStock: Double,
+        unit: String,
+        variant: String,
+        batchNumber: String,
+        expiryDateMillis: Long?,
+        supplierName: String,
+        imageUri: String
+    ): Result<String> {
+        val productId = existingId?.takeIf { it.isNotBlank() } ?: newId("prod")
+        val path = "shops/${shop.id}/products/$productId"
+        return try {
+            val uid = requireUid()
+            val cleanName = name.trim().take(160)
+            require(cleanName.isNotEmpty()) { "Product name is required" }
+            val ref = db.collection("shops").document(shop.id).collection("products").document(productId)
+            val base = mutableMapOf<String, Any?>(
+                "name" to cleanName,
+                "barcode" to barcode.trim().take(80),
+                "sku" to sku.trim().take(80),
+                "category" to category.trim().ifBlank { "General" }.take(80),
+                "brand" to brand.trim().take(80),
+                "purchasePrice" to purchasePrice.coerceAtLeast(0.0),
+                "sellingPrice" to sellingPrice.coerceAtLeast(0.0),
+                "wholesalePrice" to wholesalePrice.coerceAtLeast(0.0),
+                "stockQty" to stockQty,
+                "minStock" to minStock.coerceAtLeast(0.0),
+                "maxStock" to maxStock.coerceAtLeast(0.0),
+                "unit" to unit.trim().ifBlank { "pcs" }.take(30),
+                "variant" to variant.trim().take(80),
+                "batchNumber" to batchNumber.trim().take(80),
+                "expiryDateMillis" to expiryDateMillis,
+                "supplierName" to supplierName.trim().take(120),
+                "imageUri" to imageUri.trim().take(500),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existingId.isNullOrBlank()) {
+                base["shopId"] = shop.id
+                base["ownerId"] = shop.ownerId
+                base["memberUids"] = shop.memberUids
+                base["soldCount"] = 0.0
+                base["createdAt"] = FieldValue.serverTimestamp()
+                ref.set(base.filterValues { it != null }).await()
+                appendAuditLog(shop, uid, "PRODUCT_CREATED", "Added $cleanName")
+            } else {
+                val filtered = base.filterValues { it != null }
+                ref.update(filtered).await()
+                appendAuditLog(shop, uid, "PRODUCT_UPDATED", "Updated $cleanName")
+            }
+            Result.success(productId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProduct(shop: Shop, product: Product): Result<Unit> =
+        runSafeWrite("shops/${shop.id}/products/${product.id}") { uid ->
+            db.collection("shops").document(shop.id).collection("products").document(product.id).delete().await()
+            appendAuditLog(shop, uid, "PRODUCT_DELETED", "Deleted ${product.name}")
+        }
+
+    suspend fun adjustStock(
+        shop: Shop,
+        product: Product,
+        qtyDelta: Double,
+        reason: String,
+        actorName: String
+    ): Result<Unit> = runSafeWrite("shops/${shop.id}/products/${product.id}") {
+        val batch = db.batch()
+        val prodRef = db.collection("shops").document(shop.id).collection("products").document(product.id)
+        batch.update(
+            prodRef,
+            mapOf(
+                "stockQty" to FieldValue.increment(qtyDelta),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        val movRef = db.collection("shops").document(shop.id).collection("stockMovements").document(newId("mov"))
+        batch.set(
+            movRef,
+            mapOf(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "productId" to product.id,
+                "productName" to product.name.take(160),
+                "type" to MovementType.ADJUSTMENT.name,
+                "qtyDelta" to qtyDelta,
+                "reason" to reason.trim().ifBlank { "Manual adjustment" }.take(240),
+                "actorName" to actorName.take(120),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+    }
+
+    fun observeStockMovements(shopId: String): Flow<List<StockMovement>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("shops").document(shopId).collection("stockMovements")
+                .whereEqualTo("shopId", shopId)
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .take(200)
+                }
+                .logFirestoreErrors(uid, "shops/$shopId/stockMovements")
+        )
+    }
+
+    // ---------- POS Atomic Checkout & Bills ----------
+    fun observeInvoices(shopId: String): Flow<List<Invoice>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("shops").document(shopId).collection("invoices")
+                .whereEqualTo("shopId", shopId)
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Invoice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, "shops/$shopId/invoices")
+        )
+    }
+
+    fun observeHeldBills(shopId: String): Flow<List<HeldBill>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("shops").document(shopId).collection("heldBills")
+                .whereEqualTo("shopId", shopId)
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(HeldBill::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(uid, "shops/$shopId/heldBills")
+        )
+    }
+
+    suspend fun holdBill(
+        shop: Shop,
+        label: String,
+        customer: Customer?,
+        items: List<BillLineItem>,
+        billDiscount: Double,
+        estimatedTotal: Double
+    ): Result<String> {
+        val billId = newId("hold")
+        return try {
+            requireUid()
+            require(items.isNotEmpty()) { "Cart is empty" }
+            val payload = mutableMapOf<String, Any?>(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "label" to label.trim().ifBlank { "Held Bill" }.take(100),
+                "customerId" to customer?.id,
+                "customerName" to customer?.name,
+                "items" to items.map { it.toFirestoreMap() },
+                "billDiscount" to billDiscount.coerceAtLeast(0.0),
+                "estimatedTotal" to estimatedTotal.coerceAtLeast(0.0),
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            db.collection("shops").document(shop.id).collection("heldBills").document(billId).set(payload).await()
+            Result.success(billId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "shops/${shop.id}/heldBills/$billId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHeldBill(shopId: String, billId: String): Result<Unit> =
+        runSafeWrite("shops/$shopId/heldBills/$billId") {
+            db.collection("shops").document(shopId).collection("heldBills").document(billId).delete().await()
+        }
+
+    suspend fun completeSaleAtomic(
+        shop: Shop,
+        cashierName: String,
+        customer: Customer?,
+        items: List<BillLineItem>,
+        subtotal: Double,
+        itemDiscountTotal: Double,
+        billDiscount: Double,
+        taxAmount: Double,
+        grandTotal: Double,
+        totalCost: Double,
+        profit: Double,
+        paymentMethod: PaymentMethod,
+        cashPaid: Double,
+        cardPaid: Double,
+        bankPaid: Double,
+        paidAmount: Double,
+        creditAmount: Double,
+        changeAmount: Double,
+        notes: String,
+        openShiftId: String?,
+        heldBillIdToDelete: String?
+    ): Result<Invoice> {
+        val invoiceId = newId("inv")
+        val invNum = "INV-${SimpleDateFormat("yyMMdd-HHmm", Locale.US).format(Date())}-${UUID.randomUUID().toString().take(3).uppercase(Locale.US)}"
+        return try {
+            val uid = requireUid()
+            require(items.isNotEmpty()) { "Cart cannot be empty" }
+            val status = when {
+                creditAmount >= grandTotal && grandTotal > 0 -> InvoiceStatus.CREDIT
+                creditAmount > 0.01 -> InvoiceStatus.PARTIAL
+                else -> InvoiceStatus.COMPLETED
+            }
+            val batch = db.batch()
+            val shopRef = db.collection("shops").document(shop.id)
+            val invRef = shopRef.collection("invoices").document(invoiceId)
+
+            val invPayload = mutableMapOf<String, Any?>(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "invoiceNumber" to invNum,
+                "status" to status.name,
+                "customerId" to customer?.id,
+                "customerName" to customer?.name,
+                "cashierName" to cashierName.take(120),
+                "items" to items.map { it.toFirestoreMap() },
+                "subtotal" to subtotal.coerceAtLeast(0.0),
+                "itemDiscountTotal" to itemDiscountTotal.coerceAtLeast(0.0),
+                "billDiscount" to billDiscount.coerceAtLeast(0.0),
+                "taxAmount" to taxAmount.coerceAtLeast(0.0),
+                "grandTotal" to grandTotal.coerceAtLeast(0.0),
+                "totalCost" to totalCost.coerceAtLeast(0.0),
+                "profit" to profit,
+                "paymentMethod" to paymentMethod.name,
+                "cashPaid" to cashPaid.coerceAtLeast(0.0),
+                "cardPaid" to cardPaid.coerceAtLeast(0.0),
+                "bankPaid" to bankPaid.coerceAtLeast(0.0),
+                "paidAmount" to paidAmount.coerceAtLeast(0.0),
+                "creditAmount" to creditAmount.coerceAtLeast(0.0),
+                "changeAmount" to changeAmount.coerceAtLeast(0.0),
+                "notes" to notes.trim().take(300),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            batch.set(invRef, invPayload)
+
+            // Decrement stock and log movement for each catalog item
+            items.filter { it.productId.isNotBlank() }.forEach { line ->
+                val prodRef = shopRef.collection("products").document(line.productId)
+                batch.update(
+                    prodRef,
+                    mapOf(
+                        "stockQty" to FieldValue.increment(-line.qty),
+                        "soldCount" to FieldValue.increment(line.qty),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                val movRef = shopRef.collection("stockMovements").document(newId("mov"))
+                batch.set(
+                    movRef,
+                    mapOf(
+                        "shopId" to shop.id,
+                        "ownerId" to shop.ownerId,
+                        "memberUids" to shop.memberUids,
+                        "productId" to line.productId,
+                        "productName" to line.name.take(160),
+                        "type" to MovementType.SALE.name,
+                        "qtyDelta" to -line.qty,
+                        "reason" to "POS Sale $invNum",
+                        "referenceId" to invoiceId,
+                        "actorName" to cashierName.take(120),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            // Update customer credit balance and ledger if customer attached
+            if (customer != null) {
+                val custRef = shopRef.collection("customers").document(customer.id)
+                batch.update(
+                    custRef,
+                    mapOf(
+                        "totalPurchases" to FieldValue.increment(grandTotal),
+                        "totalPaid" to FieldValue.increment(paidAmount),
+                        "outstandingBalance" to FieldValue.increment(creditAmount),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (creditAmount > 0.0) {
+                    val ledgerRef = shopRef.collection("ledgerEntries").document(newId("led"))
+                    batch.set(
+                        ledgerRef,
+                        mapOf(
+                            "shopId" to shop.id,
+                            "ownerId" to shop.ownerId,
+                            "memberUids" to shop.memberUids,
+                            "partyType" to "CUSTOMER",
+                            "partyId" to customer.id,
+                            "partyName" to customer.name.take(140),
+                            "entryType" to "SALE_CREDIT",
+                            "amount" to creditAmount,
+                            "balanceAfter" to (customer.outstandingBalance + creditAmount),
+                            "reference" to invNum,
+                            "notes" to "POS credit sale",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+
+            // Update active cash drawer shift cash sales
+            val netCashIn = (cashPaid - changeAmount).coerceAtLeast(0.0)
+            if (!openShiftId.isNullOrBlank() && netCashIn > 0.0) {
+                val shiftRef = shopRef.collection("shifts").document(openShiftId)
+                batch.update(
+                    shiftRef,
+                    mapOf(
+                        "cashSales" to FieldValue.increment(netCashIn),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            // Delete resumed held bill atomically
+            if (!heldBillIdToDelete.isNullOrBlank()) {
+                batch.delete(shopRef.collection("heldBills").document(heldBillIdToDelete))
+            }
+
+            // Audit log
+            batch.set(
+                shopRef.collection("auditLogs").document(newId("log")),
+                mapOf(
+                    "shopId" to shop.id,
+                    "ownerId" to shop.ownerId,
+                    "memberUids" to shop.memberUids,
+                    "actorUid" to uid,
+                    "actorName" to cashierName.take(120),
+                    "action" to "SALE_COMPLETED",
+                    "details" to "$invNum • ${shop.currency} ${"%.2f".format(grandTotal)} (${paymentMethod.name})",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            batch.commit().await()
+
+            Result.success(
+                Invoice(
+                    id = invoiceId,
+                    shopId = shop.id,
+                    ownerId = shop.ownerId,
+                    memberUids = shop.memberUids,
+                    invoiceNumber = invNum,
+                    status = status.name,
+                    customerId = customer?.id ?: "",
+                    customerName = customer?.name ?: "",
+                    cashierName = cashierName,
+                    items = items.map { it.toFirestoreMap() },
+                    subtotal = subtotal,
+                    itemDiscountTotal = itemDiscountTotal,
+                    billDiscount = billDiscount,
+                    taxAmount = taxAmount,
+                    grandTotal = grandTotal,
+                    totalCost = totalCost,
+                    profit = profit,
+                    paymentMethod = paymentMethod.name,
+                    cashPaid = cashPaid,
+                    cardPaid = cardPaid,
+                    bankPaid = bankPaid,
+                    paidAmount = paidAmount,
+                    creditAmount = creditAmount,
+                    changeAmount = changeAmount,
+                    notes = notes,
+                    createdAt = Timestamp.now()
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "shops/${shop.id}/invoices/$invoiceId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun returnOrCancelInvoice(
+        shop: Shop,
+        invoice: Invoice,
+        asReturn: Boolean,
+        reason: String,
+        actorName: String,
+        customer: Customer?
+    ): Result<Unit> = runSafeWrite("shops/${shop.id}/invoices/${invoice.id}") { uid ->
+        val newStatus = if (asReturn) InvoiceStatus.RETURNED else InvoiceStatus.CANCELLED
+        val movType = if (asReturn) MovementType.RETURN else MovementType.CANCEL_RESTORE
+        val batch = db.batch()
+        val shopRef = db.collection("shops").document(shop.id)
+        batch.update(
+            shopRef.collection("invoices").document(invoice.id),
+            mapOf(
+                "status" to newStatus.name,
+                "notes" to reason.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        invoice.parsedItems().filter { it.productId.isNotBlank() }.forEach { line ->
+            batch.update(
+                shopRef.collection("products").document(line.productId),
+                mapOf(
+                    "stockQty" to FieldValue.increment(line.qty),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                shopRef.collection("stockMovements").document(newId("mov")),
+                mapOf(
+                    "shopId" to shop.id,
+                    "ownerId" to shop.ownerId,
+                    "memberUids" to shop.memberUids,
+                    "productId" to line.productId,
+                    "productName" to line.name.take(160),
+                    "type" to movType.name,
+                    "qtyDelta" to line.qty,
+                    "reason" to "${newStatus.name} ${invoice.invoiceNumber}: $reason".take(240),
+                    "referenceId" to invoice.id,
+                    "actorName" to actorName.take(120),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        if (customer != null && invoice.creditAmount > 0.0) {
+            batch.update(
+                shopRef.collection("customers").document(customer.id),
+                mapOf(
+                    "outstandingBalance" to FieldValue.increment(-invoice.creditAmount),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                shopRef.collection("ledgerEntries").document(newId("led")),
+                mapOf(
+                    "shopId" to shop.id,
+                    "ownerId" to shop.ownerId,
+                    "memberUids" to shop.memberUids,
+                    "partyType" to "CUSTOMER",
+                    "partyId" to customer.id,
+                    "partyName" to customer.name.take(140),
+                    "entryType" to "RETURN_CREDIT",
+                    "amount" to invoice.creditAmount,
+                    "balanceAfter" to (customer.outstandingBalance - invoice.creditAmount),
+                    "reference" to invoice.invoiceNumber,
+                    "notes" to reason.take(300),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        batch.set(
+            shopRef.collection("auditLogs").document(newId("log")),
+            mapOf(
+                "shopId" to shop.id,
+                "ownerId" to shop.ownerId,
+                "memberUids" to shop.memberUids,
+                "actorUid" to uid,
+                "actorName" to actorName.take(120),
+                "action" to "INVOICE_${newStatus.name}",
+                "details" to "${invoice.invoiceNumber}: $reason".take(400),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+    }
+
+    internal suspend fun appendAuditLog(shop: Shop, actorUid: String, action: String, details: String) {
+        try {
+            val actorName = auth.currentUser?.displayName ?: "User"
+            db.collection("shops").document(shop.id).collection("auditLogs").document(newId("log"))
+                .set(
+                    mapOf(
+                        "shopId" to shop.id,
+                        "ownerId" to shop.ownerId,
+                        "memberUids" to shop.memberUids,
+                        "actorUid" to actorUid,
+                        "actorName" to actorName.take(120),
+                        "action" to action.take(80),
+                        "details" to details.take(400),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        } catch (_: Exception) {
+            // Non-fatal audit append failure
+        }
+    }
+
+    internal suspend fun runSafeWrite(path: String, block: suspend (uid: String) -> Unit): Result<Unit> =
+        try {
+            val uid = requireUid()
+            block(uid)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+}

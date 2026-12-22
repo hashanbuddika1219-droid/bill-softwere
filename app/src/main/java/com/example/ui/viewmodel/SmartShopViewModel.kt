@@ -1,0 +1,752 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.auth.SUPER_ADMIN_EMAIL
+import com.example.data.AuditLog
+import com.example.data.BillLineItem
+import com.example.data.BusinessType
+import com.example.data.Customer
+import com.example.data.Expense
+import com.example.data.ExpenseCategory
+import com.example.data.HeldBill
+import com.example.data.Invoice
+import com.example.data.InvoiceStatus
+import com.example.data.LedgerEntry
+import com.example.data.PaymentMethod
+import com.example.data.Product
+import com.example.data.Purchase
+import com.example.data.Shift
+import com.example.data.Shop
+import com.example.data.ShopPreferences
+import com.example.data.SmartShopRepository
+import com.example.data.StaffMember
+import com.example.data.StaffRole
+import com.example.data.StockMovement
+import com.example.data.SubscriptionPlan
+import com.example.data.SubscriptionStatus
+import com.example.data.Supplier
+import com.example.data.addExpense
+import com.example.data.closeShift
+import com.example.data.confirmPurchaseAtomic
+import com.example.data.deleteExpense
+import com.example.data.observeAuditLogs
+import com.example.data.observeCustomers
+import com.example.data.observeExpenses
+import com.example.data.observeLedgerEntries
+import com.example.data.observePurchases
+import com.example.data.observeShifts
+import com.example.data.observeStaff
+import com.example.data.observeSuppliers
+import com.example.data.openShift
+import com.example.data.recordCustomerPayment
+import com.example.data.recordSupplierPayment
+import com.example.data.saveCustomer
+import com.example.data.saveStaffMember
+import com.example.data.saveSupplier
+import com.example.localization.AppLanguage
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+data class DailySalePoint(val label: String, val amount: Double)
+
+data class DashboardMetrics(
+    val todaySales: Double = 0.0,
+    val todayProfit: Double = 0.0,
+    val todayExpenses: Double = 0.0,
+    val totalInvoices: Int = 0,
+    val totalProducts: Int = 0,
+    val stockValue: Double = 0.0,
+    val lowStockCount: Int = 0,
+    val outOfStockCount: Int = 0,
+    val overstockCount: Int = 0,
+    val expiringSoonCount: Int = 0,
+    val customerDebts: Double = 0.0,
+    val supplierDebts: Double = 0.0,
+    val monthlySales: Double = 0.0,
+    val weeklySales: List<DailySalePoint> = emptyList(),
+    val bestSelling: List<Product> = emptyList()
+)
+
+data class StaffPermissions(
+    val isOwner: Boolean = true,
+    val role: StaffRole = StaffRole.OWNER,
+    val canOverridePrice: Boolean = true,
+    val canCancelBills: Boolean = true,
+    val canDeleteProducts: Boolean = true,
+    val canManageStock: Boolean = true,
+    val canViewReports: Boolean = true,
+    val canManageExpenses: Boolean = true
+)
+
+data class CartState(
+    val items: List<BillLineItem> = emptyList(),
+    val billDiscount: Double = 0.0,
+    val selectedCustomer: Customer? = null,
+    val useWholesalePrice: Boolean = false,
+    val resumedHeldBillId: String? = null
+) {
+    val subtotal: Double get() = items.sumOf { it.qty * it.unitPrice }
+    val itemDiscountTotal: Double get() = items.sumOf { it.discount }
+    val netBeforeTax: Double get() = (subtotal - itemDiscountTotal - billDiscount).coerceAtLeast(0.0)
+    fun taxAmount(taxRate: Double): Double = if (taxRate <= 0.0) 0.0 else netBeforeTax * (taxRate / 100.0)
+    fun grandTotal(taxRate: Double): Double = netBeforeTax + taxAmount(taxRate)
+    val totalCost: Double get() = items.sumOf { it.qty * it.purchasePrice }
+    fun profit(taxRate: Double): Double = netBeforeTax - totalCost
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SmartShopViewModel(
+    private val repository: SmartShopRepository,
+    private val preferences: ShopPreferences,
+    val currentUserId: String,
+    val currentUserEmail: String,
+    val currentUserName: String
+) : ViewModel() {
+
+    val isSuperAdmin: Boolean = currentUserEmail.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _activeShopId = MutableStateFlow("")
+    val activeShopId: StateFlow<String> = _activeShopId.asStateFlow()
+
+    private val _shopsError = MutableStateFlow<String?>(null)
+    val shopsError: StateFlow<String?> = _shopsError.asStateFlow()
+
+    private val _cart = MutableStateFlow(CartState())
+    val cart: StateFlow<CartState> = _cart.asStateFlow()
+
+    private val _unknownBarcodePrompt = MutableStateFlow<String?>(null)
+    val unknownBarcodePrompt: StateFlow<String?> = _unknownBarcodePrompt.asStateFlow()
+
+    val language: StateFlow<AppLanguage> = preferences.languageFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppLanguage.ENGLISH)
+
+    val myShops: StateFlow<List<Shop>> = repository.observeMyShops()
+        .safeCatchList("myShops")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val adminAllShops: StateFlow<List<Shop>> = (if (isSuperAdmin) repository.observeAllShopsForAdmin() else flowOf(emptyList()))
+        .safeCatchList("adminAllShops")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val activeShop: StateFlow<Shop?> = combine(myShops, _activeShopId) { list, chosen ->
+        list.firstOrNull { it.id == chosen } ?: list.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val products: StateFlow<List<Product>> = shopStream { repository.observeProducts(it) }
+    val stockMovements: StateFlow<List<StockMovement>> = shopStream { repository.observeStockMovements(it) }
+    val invoices: StateFlow<List<Invoice>> = shopStream { repository.observeInvoices(it) }
+    val heldBills: StateFlow<List<HeldBill>> = shopStream { repository.observeHeldBills(it) }
+    val customers: StateFlow<List<Customer>> = shopStream { repository.observeCustomers(it) }
+    val suppliers: StateFlow<List<Supplier>> = shopStream { repository.observeSuppliers(it) }
+    val purchases: StateFlow<List<Purchase>> = shopStream { repository.observePurchases(it) }
+    val expenses: StateFlow<List<Expense>> = shopStream { repository.observeExpenses(it) }
+    val ledgerEntries: StateFlow<List<LedgerEntry>> = shopStream { repository.observeLedgerEntries(it) }
+    val staff: StateFlow<List<StaffMember>> = shopStream { repository.observeStaff(it) }
+    val shifts: StateFlow<List<Shift>> = shopStream { repository.observeShifts(it) }
+    val auditLogs: StateFlow<List<AuditLog>> = shopStream { repository.observeAuditLogs(it) }
+
+    val openShift: StateFlow<Shift?> = shifts
+        .map { list -> list.firstOrNull { it.status == "OPEN" } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val permissions: StateFlow<StaffPermissions> = combine(activeShop, staff) { shop, list ->
+        if (shop == null || shop.ownerId == currentUserId) {
+            StaffPermissions()
+        } else {
+            val match = list.firstOrNull { it.userUid == currentUserId || it.email.equals(currentUserEmail, true) }
+            if (match == null) {
+                StaffPermissions(isOwner = false, role = StaffRole.CASHIER, canOverridePrice = false, canCancelBills = false, canDeleteProducts = false, canManageStock = true, canViewReports = false, canManageExpenses = false)
+            } else {
+                StaffPermissions(
+                    isOwner = match.role == StaffRole.OWNER.name,
+                    role = StaffRole.safeValueOf(match.role),
+                    canOverridePrice = match.canOverridePrice,
+                    canCancelBills = match.canCancelBills,
+                    canDeleteProducts = match.canDeleteProducts,
+                    canManageStock = match.canManageStock,
+                    canViewReports = match.canViewReports,
+                    canManageExpenses = match.canManageExpenses
+                )
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StaffPermissions())
+
+    val dashboardMetrics: StateFlow<DashboardMetrics> = combine(
+        products,
+        invoices,
+        expenses,
+        customers,
+        suppliers
+    ) { prods, invs, exps, custs, sups ->
+        computeMetrics(prods, invs, exps, custs, sups)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DashboardMetrics())
+
+    init {
+        viewModelScope.launch {
+            preferences.activeShopIdFlow.collect { saved ->
+                if (saved.isNotBlank() && _activeShopId.value.isBlank()) {
+                    _activeShopId.value = saved
+                }
+            }
+        }
+        viewModelScope.launch {
+            val lang = language.value.code
+            val profile = repository.ensureUserProfile(lang).getOrNull()
+            if (profile != null && profile.activeShopId.isNotBlank() && _activeShopId.value.isBlank()) {
+                _activeShopId.value = profile.activeShopId
+            }
+        }
+    }
+
+    private fun <T> shopStream(provider: (String) -> Flow<List<T>>): StateFlow<List<T>> =
+        activeShop
+            .flatMapLatest { shop ->
+                if (shop == null) flowOf(emptyList()) else provider(shop.id).safeCatchList("shopStream")
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private fun <T> Flow<List<T>>.safeCatchList(tag: String): Flow<List<T>> = this.catch { error ->
+        val fsError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (fsError == null && error is CancellationException) throw error
+        val msg = (fsError ?: error).message ?: "Sync error"
+        Log.w("SmartShopVM", "Stream error [$tag]: $msg", fsError ?: error)
+        _shopsError.value = msg
+        emit(emptyList())
+    }
+
+    fun setLanguage(lang: AppLanguage) {
+        viewModelScope.launch {
+            preferences.setLanguage(lang)
+            repository.updateUserLanguage(lang.code)
+        }
+    }
+
+    fun selectShop(shopId: String) {
+        _activeShopId.value = shopId
+        _cart.value = CartState()
+        viewModelScope.launch {
+            preferences.setActiveShopId(shopId)
+            repository.updateActiveShop(shopId)
+        }
+    }
+
+    fun registerShop(
+        name: String,
+        businessType: BusinessType,
+        address: String,
+        phone: String,
+        currency: String,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.createShop(name, businessType, address, phone, currency)
+            res.onSuccess { id ->
+                _activeShopId.value = id
+                preferences.setActiveShopId(id)
+                _messages.tryEmit("Shop registered successfully")
+                onDone(true)
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Failed to register shop")
+                onDone(false)
+            }
+        }
+    }
+
+    fun updateShopSettings(updates: Map<String, Any>, message: String = "Settings saved") {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.updateShopSettings(shop.id, updates)
+                .onSuccess { _messages.tryEmit(message) }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Update failed") }
+        }
+    }
+
+    fun adminUpdateSubscription(shopId: String, status: SubscriptionStatus, plan: SubscriptionPlan, daysExtend: Int) {
+        viewModelScope.launch {
+            val end = Timestamp(java.util.Date(System.currentTimeMillis() + daysExtend.toLong() * 86_400_000L))
+            repository.adminUpdateShopSubscription(shopId, status, plan, end)
+                .onSuccess { _messages.tryEmit("Subscription updated") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Admin update failed") }
+        }
+    }
+
+    // ---------- Cart & Barcode ----------
+    fun clearUnknownBarcodePrompt() {
+        _unknownBarcodePrompt.value = null
+    }
+
+    fun addProductToCart(product: Product) {
+        _cart.updateValue { current ->
+            val price = if (current.useWholesalePrice && product.wholesalePrice > 0.0) {
+                product.wholesalePrice
+            } else {
+                product.sellingPrice
+            }
+            val existingIdx = current.items.indexOfFirst { it.productId == product.id }
+            val updated = if (existingIdx >= 0) {
+                current.items.mapIndexed { idx, line ->
+                    if (idx == existingIdx) {
+                        val newQty = line.qty + 1.0
+                        line.copy(qty = newQty, total = (newQty * line.unitPrice - line.discount).coerceAtLeast(0.0))
+                    } else line
+                }
+            } else {
+                current.items + BillLineItem(
+                    productId = product.id,
+                    name = product.name,
+                    barcode = product.barcode,
+                    unit = product.unit,
+                    qty = 1.0,
+                    purchasePrice = product.purchasePrice,
+                    unitPrice = price,
+                    discount = 0.0,
+                    total = price
+                )
+            }
+            current.copy(items = updated)
+        }
+    }
+
+    fun addManualCartItem(name: String, unitPrice: Double, qty: Double) {
+        if (name.isBlank() || qty <= 0.0) return
+        _cart.updateValue { current ->
+            current.copy(
+                items = current.items + BillLineItem(
+                    productId = "",
+                    name = name.trim(),
+                    barcode = "",
+                    unit = "pcs",
+                    qty = qty,
+                    purchasePrice = 0.0,
+                    unitPrice = unitPrice.coerceAtLeast(0.0),
+                    discount = 0.0,
+                    total = (qty * unitPrice).coerceAtLeast(0.0)
+                )
+            )
+        }
+    }
+
+    fun handleBarcodeScanned(code: String) {
+        val clean = code.trim()
+        if (clean.isEmpty()) return
+        val match = products.value.firstOrNull {
+            it.barcode.equals(clean, ignoreCase = true) || it.sku.equals(clean, ignoreCase = true)
+        }
+        if (match != null) {
+            addProductToCart(match)
+            _messages.tryEmit("+1 ${match.name}")
+        } else {
+            _unknownBarcodePrompt.value = clean
+        }
+    }
+
+    fun updateCartLineQty(index: Int, newQty: Double) {
+        _cart.updateValue { current ->
+            val updated = if (newQty <= 0.0) {
+                current.items.filterIndexed { i, _ -> i != index }
+            } else {
+                current.items.mapIndexed { i, line ->
+                    if (i == index) line.copy(qty = newQty, total = (newQty * line.unitPrice - line.discount).coerceAtLeast(0.0))
+                    else line
+                }
+            }
+            current.copy(items = updated)
+        }
+    }
+
+    fun updateCartLineDiscountAndPrice(index: Int, newPrice: Double, newDiscount: Double) {
+        _cart.updateValue { current ->
+            val updated = current.items.mapIndexed { i, line ->
+                if (i == index) {
+                    val safePrice = newPrice.coerceAtLeast(0.0)
+                    val safeDisc = newDiscount.coerceAtLeast(0.0)
+                    line.copy(unitPrice = safePrice, discount = safeDisc, total = (line.qty * safePrice - safeDisc).coerceAtLeast(0.0))
+                } else line
+            }
+            current.copy(items = updated)
+        }
+    }
+
+    fun setBillDiscount(discount: Double) {
+        _cart.updateValue { it.copy(billDiscount = discount.coerceAtLeast(0.0)) }
+    }
+
+    fun setCartCustomer(customer: Customer?) {
+        _cart.updateValue { it.copy(selectedCustomer = customer) }
+    }
+
+    fun toggleWholesalePricing() {
+        _cart.updateValue { current ->
+            val nextWholesale = !current.useWholesalePrice
+            val prodMap = products.value.associateBy { it.id }
+            val repriced = current.items.map { line ->
+                val p = prodMap[line.productId]
+                if (p != null) {
+                    val newPrice = if (nextWholesale && p.wholesalePrice > 0.0) p.wholesalePrice else p.sellingPrice
+                    line.copy(unitPrice = newPrice, total = (line.qty * newPrice - line.discount).coerceAtLeast(0.0))
+                } else line
+            }
+            current.copy(useWholesalePrice = nextWholesale, items = repriced)
+        }
+    }
+
+    fun clearCart() {
+        _cart.value = CartState()
+    }
+
+    fun holdCurrentBill(label: String) {
+        val shop = activeShop.value ?: return
+        val c = _cart.value
+        if (c.items.isEmpty()) return
+        viewModelScope.launch {
+            repository.holdBill(
+                shop = shop,
+                label = label,
+                customer = c.selectedCustomer,
+                items = c.items,
+                billDiscount = c.billDiscount,
+                estimatedTotal = c.grandTotal(shop.taxRate)
+            ).onSuccess {
+                _cart.value = CartState()
+                _messages.tryEmit("Bill held")
+            }.onFailure { _messages.tryEmit(it.localizedMessage ?: "Could not hold bill") }
+        }
+    }
+
+    fun resumeHeldBill(bill: HeldBill) {
+        val cust = customers.value.firstOrNull { it.id == bill.customerId }
+        _cart.value = CartState(
+            items = bill.parsedItems(),
+            billDiscount = bill.billDiscount,
+            selectedCustomer = cust,
+            resumedHeldBillId = bill.id
+        )
+        _messages.tryEmit("Resumed ${bill.label}")
+    }
+
+    fun removeHeldBill(billId: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch { repository.deleteHeldBill(shop.id, billId) }
+    }
+
+    fun completeSale(
+        paymentMethod: PaymentMethod,
+        cashPaid: Double,
+        cardPaid: Double,
+        bankPaid: Double,
+        notes: String,
+        onCompleted: (Invoice) -> Unit
+    ) {
+        val shop = activeShop.value ?: return
+        val c = _cart.value
+        if (c.items.isEmpty()) return
+        val tax = c.taxAmount(shop.taxRate)
+        val total = c.grandTotal(shop.taxRate)
+        val totalTendered = cashPaid + cardPaid + bankPaid
+        val paid = minOf(totalTendered, total)
+        val change = (totalTendered - total).coerceAtLeast(0.0)
+        val credit = (total - paid).coerceAtLeast(0.0)
+
+        if (credit > 0.01 && c.selectedCustomer == null) {
+            _messages.tryEmit("Select a customer for credit or partial payment")
+            return
+        }
+
+        viewModelScope.launch {
+            repository.completeSaleAtomic(
+                shop = shop,
+                cashierName = currentUserName.ifBlank { currentUserEmail.substringBefore("@") },
+                customer = c.selectedCustomer,
+                items = c.items,
+                subtotal = c.subtotal,
+                itemDiscountTotal = c.itemDiscountTotal,
+                billDiscount = c.billDiscount,
+                taxAmount = tax,
+                grandTotal = total,
+                totalCost = c.totalCost,
+                profit = c.profit(shop.taxRate),
+                paymentMethod = paymentMethod,
+                cashPaid = cashPaid,
+                cardPaid = cardPaid,
+                bankPaid = bankPaid,
+                paidAmount = paid,
+                creditAmount = credit,
+                changeAmount = change,
+                notes = notes,
+                openShiftId = openShift.value?.id,
+                heldBillIdToDelete = c.resumedHeldBillId
+            ).onSuccess { invoice ->
+                _cart.value = CartState()
+                _messages.tryEmit("Saved ${invoice.invoiceNumber}")
+                onCompleted(invoice)
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Checkout failed")
+            }
+        }
+    }
+
+    // ---------- Products ----------
+    fun saveProduct(
+        existingId: String?,
+        name: String,
+        barcode: String,
+        sku: String,
+        category: String,
+        brand: String,
+        purchasePrice: Double,
+        sellingPrice: Double,
+        wholesalePrice: Double,
+        stockQty: Double,
+        minStock: Double,
+        maxStock: Double,
+        unit: String,
+        variant: String,
+        batchNumber: String,
+        expiryDateMillis: Long?,
+        supplierName: String,
+        imageUri: String,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.upsertProduct(
+                shop, existingId, name, barcode, sku, category, brand,
+                purchasePrice, sellingPrice, wholesalePrice, stockQty,
+                minStock, maxStock, unit, variant, batchNumber, expiryDateMillis,
+                supplierName, imageUri
+            ).onSuccess {
+                _messages.tryEmit("Product saved")
+                onDone(true)
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Failed to save product")
+                onDone(false)
+            }
+        }
+    }
+
+    fun deleteProduct(product: Product) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.deleteProduct(shop, product)
+                .onSuccess { _messages.tryEmit("Deleted ${product.name}") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Delete failed") }
+        }
+    }
+
+    fun adjustStock(product: Product, qtyDelta: Double, reason: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.adjustStock(shop, product, qtyDelta, reason, currentUserName)
+                .onSuccess { _messages.tryEmit("Stock updated") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Stock update failed") }
+        }
+    }
+
+    // ---------- Invoices Return/Cancel ----------
+    fun returnOrCancelInvoice(invoice: Invoice, asReturn: Boolean, reason: String) {
+        val shop = activeShop.value ?: return
+        val cust = customers.value.firstOrNull { it.id == invoice.customerId }
+        viewModelScope.launch {
+            repository.returnOrCancelInvoice(shop, invoice, asReturn, reason, currentUserName, cust)
+                .onSuccess { _messages.tryEmit(if (asReturn) "Invoice returned & stock restored" else "Invoice cancelled") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Action failed") }
+        }
+    }
+
+    // ---------- Customers, Suppliers, Purchases ----------
+    fun saveCustomer(existingId: String?, name: String, phone: String, address: String, creditLimit: Double) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.saveCustomer(shop, existingId, name, phone, address, creditLimit)
+                .onSuccess { _messages.tryEmit("Customer saved") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save customer") }
+        }
+    }
+
+    fun payCustomerDebt(customer: Customer, amount: Double, notes: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.recordCustomerPayment(shop, customer, amount, notes, currentUserName)
+                .onSuccess { _messages.tryEmit("Payment recorded") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Payment failed") }
+        }
+    }
+
+    fun saveSupplier(existingId: String?, name: String, phone: String, address: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.saveSupplier(shop, existingId, name, phone, address)
+                .onSuccess { _messages.tryEmit("Supplier saved") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save supplier") }
+        }
+    }
+
+    fun paySupplierDebt(supplier: Supplier, amount: Double, notes: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.recordSupplierPayment(shop, supplier, amount, notes, currentUserName)
+                .onSuccess { _messages.tryEmit("Supplier payment recorded") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Payment failed") }
+        }
+    }
+
+    fun confirmPurchase(
+        supplier: Supplier,
+        items: List<BillLineItem>,
+        discount: Double,
+        additionalExpenses: Double,
+        paidAmount: Double,
+        notes: String
+    ) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.confirmPurchaseAtomic(shop, supplier, items, discount, additionalExpenses, paidAmount, notes, currentUserName)
+                .onSuccess { _messages.tryEmit("Purchase confirmed & stock updated") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Purchase failed") }
+        }
+    }
+
+    // ---------- Expenses, Staff, Shifts ----------
+    fun addExpense(category: ExpenseCategory, title: String, amount: Double, notes: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.addExpense(shop, category, title, amount, notes, currentUserName)
+                .onSuccess { _messages.tryEmit("Expense recorded") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save expense") }
+        }
+    }
+
+    fun deleteExpense(expenseId: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch { repository.deleteExpense(shop.id, expenseId) }
+    }
+
+    fun saveStaffMember(
+        existingId: String?,
+        name: String,
+        email: String,
+        userUid: String,
+        role: StaffRole,
+        canOverridePrice: Boolean,
+        canCancelBills: Boolean,
+        canDeleteProducts: Boolean,
+        canManageStock: Boolean,
+        canViewReports: Boolean,
+        canManageExpenses: Boolean
+    ) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.saveStaffMember(
+                shop, existingId, name, email, userUid, role,
+                canOverridePrice, canCancelBills, canDeleteProducts,
+                canManageStock, canViewReports, canManageExpenses
+            ).onSuccess { _messages.tryEmit("Staff saved") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save staff") }
+        }
+    }
+
+    fun openShift(openingCash: Double) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.openShift(shop, currentUserName, openingCash)
+                .onSuccess { _messages.tryEmit("Shift opened") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to open shift") }
+        }
+    }
+
+    fun closeShift(shift: Shift, closingCash: Double) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.closeShift(shop, shift, closingCash)
+                .onSuccess { _messages.tryEmit("Shift closed") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to close shift") }
+        }
+    }
+
+    private fun <T> MutableStateFlow<T>.updateValue(transform: (T) -> T) {
+        value = transform(value)
+    }
+
+    private fun computeMetrics(
+        prods: List<Product>,
+        invs: List<Invoice>,
+        exps: List<Expense>,
+        custs: List<Customer>,
+        sups: List<Supplier>
+    ): DashboardMetrics {
+        val now = Calendar.getInstance()
+        val startOfToday = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val startOfMonth = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val activeInvoices = invs.filter { it.status != InvoiceStatus.CANCELLED.name && it.status != InvoiceStatus.RETURNED.name }
+        val todayInvs = activeInvoices.filter { (it.createdAt?.toDate()?.time ?: 0L) >= startOfToday }
+        val monthInvs = activeInvoices.filter { (it.createdAt?.toDate()?.time ?: 0L) >= startOfMonth }
+        val todayExps = exps.filter { (it.createdAt?.toDate()?.time ?: 0L) >= startOfToday }
+
+        val dayLabels = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+        val weeklyPoints = (6 downTo 0).map { daysAgo ->
+            val calStart = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, -daysAgo)
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            val startMs = calStart.timeInMillis
+            val endMs = startMs + 86_400_000L
+            val daySum = activeInvoices.filter {
+                val t = it.createdAt?.toDate()?.time ?: 0L
+                t in startMs until endMs
+            }.sumOf { it.grandTotal }
+            DailySalePoint(dayLabels[calStart.get(Calendar.DAY_OF_WEEK) - 1], daySum)
+        }
+
+        val thirtyDaysAhead = now.timeInMillis + 30L * 86_400_000L
+        return DashboardMetrics(
+            todaySales = todayInvs.sumOf { it.grandTotal },
+            todayProfit = todayInvs.sumOf { it.profit },
+            todayExpenses = todayExps.sumOf { it.amount },
+            totalInvoices = activeInvoices.size,
+            totalProducts = prods.size,
+            stockValue = prods.sumOf { it.stockQty.coerceAtLeast(0.0) * it.purchasePrice },
+            lowStockCount = prods.count { it.stockQty > 0 && it.stockQty <= it.minStock },
+            outOfStockCount = prods.count { it.stockQty <= 0 },
+            overstockCount = prods.count { it.maxStock > 0 && it.stockQty > it.maxStock },
+            expiringSoonCount = prods.count { it.expiryDateMillis != null && it.expiryDateMillis in 1..thirtyDaysAhead },
+            customerDebts = custs.sumOf { it.outstandingBalance.coerceAtLeast(0.0) },
+            supplierDebts = sups.sumOf { it.outstandingBalance.coerceAtLeast(0.0) },
+            monthlySales = monthInvs.sumOf { it.grandTotal },
+            weeklySales = weeklyPoints,
+            bestSelling = prods.filter { it.soldCount > 0 }.sortedByDescending { it.soldCount }.take(5)
+        )
+    }
+}

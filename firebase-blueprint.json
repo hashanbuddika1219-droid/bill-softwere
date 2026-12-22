@@ -1,0 +1,369 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account preferences and active shop pointer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "email": { "type": "string", "description": "Google account email" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "language": { "type": "string", "enum": ["en", "si"], "description": "App UI language" },
+        "activeShopId": { "type": "string", "description": "Currently selected shop ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "email", "displayName", "language", "createdAt", "updatedAt"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "Multi-tenant independent retail shop configuration and subscription.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array", "description": "Bounded list of authorized staff UIDs (max 30)" },
+        "name": { "type": "string" },
+        "businessType": { "type": "string", "enum": ["SUPERMARKET", "GROCERY", "HARDWARE", "MOBILE", "CLOTHING", "PHARMACY", "GENERAL"] },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "currency": { "type": "string" },
+        "taxRate": { "type": "number" },
+        "receiptHeader": { "type": "string" },
+        "receiptFooter": { "type": "string" },
+        "paperWidthMm": { "type": "integer", "enum": [58, 80] },
+        "autoPrint": { "type": "boolean" },
+        "printerType": { "type": "string", "enum": ["NONE", "BLUETOOTH", "WIFI"] },
+        "printerName": { "type": "string" },
+        "printerAddress": { "type": "string" },
+        "printerPort": { "type": "integer" },
+        "subscriptionStatus": { "type": "string", "enum": ["TRIAL", "ACTIVE", "EXPIRED", "SUSPENDED"] },
+        "subscriptionPlan": { "type": "string", "enum": ["STARTER", "PRO", "ENTERPRISE"] },
+        "trialEndsAt": { "type": "string", "format": "date-time" },
+        "staffCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "name", "businessType", "currency", "taxRate", "paperWidthMm", "autoPrint", "printerType", "printerPort", "subscriptionStatus", "subscriptionPlan", "staffCount", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Shop-scoped inventory item with pricing, stock bounds, batch, and expiry.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "barcode": { "type": "string" },
+        "sku": { "type": "string" },
+        "category": { "type": "string" },
+        "brand": { "type": "string" },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "wholesalePrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "minStock": { "type": "number" },
+        "maxStock": { "type": "number" },
+        "unit": { "type": "string" },
+        "variant": { "type": "string" },
+        "batchNumber": { "type": "string" },
+        "expiryDateMillis": { "type": "integer" },
+        "supplierName": { "type": "string" },
+        "imageUri": { "type": "string" },
+        "soldCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "name", "barcode", "category", "purchasePrice", "sellingPrice", "wholesalePrice", "stockQty", "minStock", "maxStock", "unit", "soldCount", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable stock movement and adjustment log.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "type": { "type": "string", "enum": ["SALE", "PURCHASE", "RETURN", "PURCHASE_RETURN", "ADJUSTMENT", "CANCEL_RESTORE"] },
+        "qtyDelta": { "type": "number" },
+        "reason": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "productId", "productName", "type", "qtyDelta", "reason", "actorName", "createdAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Completed, refunded, or cancelled POS sales invoice.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "invoiceNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "PARTIAL", "CREDIT", "RETURNED", "CANCELLED"] },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "cashierName": { "type": "string" },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "itemDiscountTotal": { "type": "number" },
+        "billDiscount": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "profit": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "CARD", "BANK_TRANSFER", "SPLIT", "CREDIT"] },
+        "cashPaid": { "type": "number" },
+        "cardPaid": { "type": "number" },
+        "bankPaid": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "creditAmount": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "invoiceNumber", "status", "cashierName", "items", "subtotal", "itemDiscountTotal", "billDiscount", "taxAmount", "grandTotal", "totalCost", "profit", "paymentMethod", "cashPaid", "cardPaid", "bankPaid", "paidAmount", "creditAmount", "changeAmount", "createdAt", "updatedAt"]
+    },
+    "HeldBill": {
+      "title": "HeldBill",
+      "description": "Temporarily parked POS cart.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "label": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "items": { "type": "array" },
+        "billDiscount": { "type": "number" },
+        "estimatedTotal": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "label", "items", "billDiscount", "estimatedTotal", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer profile and running credit balance.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "creditLimit": { "type": "number" },
+        "totalPurchases": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "name", "phone", "creditLimit", "totalPurchases", "totalPaid", "outstandingBalance", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier profile and payable balance.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "totalPurchased": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "name", "phone", "totalPurchased", "totalPaid", "outstandingBalance", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Supplier purchase invoice record.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "purchaseNumber": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "items": { "type": "array" },
+        "discount": { "type": "number" },
+        "additionalExpenses": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "outstandingAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["CONFIRMED", "RETURNED"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "purchaseNumber", "supplierId", "supplierName", "items", "discount", "additionalExpenses", "totalAmount", "paidAmount", "outstandingAmount", "status", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operating expense entry.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "category": { "type": "string", "enum": ["ELECTRICITY", "RENT", "SALARY", "TRANSPORT", "OTHER"] },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "notes": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "category", "title", "amount", "recordedBy", "createdAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable customer or supplier ledger transaction.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "partyType": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER"] },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["SALE_CREDIT", "DEBT_PAYMENT", "PURCHASE_CREDIT", "SUPPLIER_PAYMENT", "RETURN_CREDIT"] },
+        "amount": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "reference": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "partyType", "partyId", "partyName", "entryType", "amount", "balanceAfter", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Shop staff role and granular permissions.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "userUid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "MANAGER", "CASHIER", "STOCK_MANAGER"] },
+        "canOverridePrice": { "type": "boolean" },
+        "canCancelBills": { "type": "boolean" },
+        "canDeleteProducts": { "type": "boolean" },
+        "canManageStock": { "type": "boolean" },
+        "canViewReports": { "type": "boolean" },
+        "canManageExpenses": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "name", "email", "role", "canOverridePrice", "canCancelBills", "canDeleteProducts", "canManageStock", "canViewReports", "canManageExpenses", "createdAt", "updatedAt"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Cash drawer shift open/close balances.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "cashierName": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED"] },
+        "openingCash": { "type": "number" },
+        "closingCash": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "cashSales": { "type": "number" },
+        "openedAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "cashierName", "status", "openingCash", "cashSales", "openedAt", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and action audit trail.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "ownerId", "memberUids", "actorUid", "actorName", "action", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User preferences and active shop pointer"
+    },
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Independent shop tenant profile and subscription"
+    },
+    "/shops/{shopId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Shop inventory catalog"
+    },
+    "/shops/{shopId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Stock movement history"
+    },
+    "/shops/{shopId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "POS sales invoices"
+    },
+    "/shops/{shopId}/heldBills/{billId}": {
+      "schema": { "$ref": "#/entities/HeldBill" },
+      "description": "Held bills for resume"
+    },
+    "/shops/{shopId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Shop customers and credit balances"
+    },
+    "/shops/{shopId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Shop suppliers and payables"
+    },
+    "/shops/{shopId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Supplier purchase invoices"
+    },
+    "/shops/{shopId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Shop operating expenses"
+    },
+    "/shops/{shopId}/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Customer and supplier ledger history"
+    },
+    "/shops/{shopId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Role-based staff accounts"
+    },
+    "/shops/{shopId}/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Cash drawer shifts"
+    },
+    "/shops/{shopId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable action audit log"
+    }
+  }
+}

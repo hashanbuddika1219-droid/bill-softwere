@@ -1,0 +1,374 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.AuditLog
+import com.example.data.BusinessType
+import com.example.data.Shift
+import com.example.data.Shop
+import com.example.data.StaffMember
+import com.example.data.StaffRole
+import com.example.data.SubscriptionPlan
+import com.example.data.SubscriptionStatus
+import com.example.localization.LocalAppStrings
+import com.example.ui.components.CleanCard
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.StatusPill
+import com.example.ui.components.formatDateTime
+import com.example.ui.components.formatMoney
+import com.example.ui.components.formatShortDate
+import com.example.ui.theme.BrandTeal
+import com.example.ui.theme.BrandTealContainer
+import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.StatusDanger
+import com.example.ui.theme.StatusDangerBg
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusSuccessBg
+
+@Composable
+fun StaffAndAuditScreen(
+    shop: Shop,
+    staff: List<StaffMember>,
+    auditLogs: List<AuditLog>,
+    isOwner: Boolean,
+    onBack: () -> Unit,
+    onSaveStaff: (String?, String, String, String, StaffRole, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var tab by remember { mutableIntStateOf(0) }
+    var showStaffDialog by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            SubScreenHeader(strings.staffAndRoles, onBack)
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("${strings.staffAndRoles} (${staff.size})") })
+                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("${strings.auditLog} (${auditLogs.size})") })
+            }
+
+            if (tab == 0) {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (staff.isEmpty()) {
+                        item { EmptyStatePanel(Icons.Default.Group, strings.noData, "Add Managers, Cashiers, or Stock Managers with custom permissions.") }
+                    } else {
+                        items(staff, key = { it.id }) { m ->
+                            CleanCard {
+                                Column(Modifier.padding(14.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column {
+                                            Text(m.name, style = MaterialTheme.typography.titleMedium)
+                                            Text(m.email, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                                        }
+                                        StatusPill(StaffRole.safeValueOf(m.role).label, BrandTeal, BrandTealContainer)
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    val perms = buildList {
+                                        if (m.canOverridePrice) add("Price")
+                                        if (m.canCancelBills) add("Cancel")
+                                        if (m.canDeleteProducts) add("Delete")
+                                        if (m.canManageStock) add("Stock")
+                                        if (m.canViewReports) add("Reports")
+                                        if (m.canManageExpenses) add("Expenses")
+                                    }.joinToString(" • ")
+                                    Text(perms.ifBlank { "Basic billing" }, style = MaterialTheme.typography.labelSmall, color = InkTertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (auditLogs.isEmpty()) {
+                        item { EmptyStatePanel(Icons.Default.History, strings.noData, "Sales, refunds, price overrides, and stock updates are audited here.") }
+                    } else {
+                        items(auditLogs, key = { it.id }) { log ->
+                            CleanCard {
+                                Column(Modifier.padding(12.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(log.action, style = MaterialTheme.typography.titleSmall, color = BrandTeal)
+                                        Text(formatDateTime(log.createdAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = InkTertiary)
+                                    }
+                                    Text(log.details, style = MaterialTheme.typography.bodyMedium)
+                                    Text("By ${log.actorName}", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (isOwner && tab == 0) {
+            FloatingActionButton(
+                onClick = { showStaffDialog = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Add Staff")
+            }
+        }
+    }
+
+    if (showStaffDialog) {
+        var name by remember { mutableStateOf("") }
+        var email by remember { mutableStateOf("") }
+        var role by remember { mutableStateOf(StaffRole.CASHIER) }
+        var overridePrice by remember { mutableStateOf(false) }
+        var cancelBills by remember { mutableStateOf(false) }
+        var deleteProds by remember { mutableStateOf(false) }
+        var manageStock by remember { mutableStateOf(true) }
+        var viewReports by remember { mutableStateOf(false) }
+        var manageExp by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showStaffDialog = false },
+            title = { Text("Add Staff Member") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true)
+                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(StaffRole.entries.filter { it != StaffRole.OWNER }) { r ->
+                            FilterChip(selected = role == r, onClick = {
+                                role = r
+                                when (r) {
+                                    StaffRole.MANAGER -> { overridePrice = true; cancelBills = true; deleteProds = true; manageStock = true; viewReports = true; manageExp = true }
+                                    StaffRole.CASHIER -> { overridePrice = false; cancelBills = false; deleteProds = false; manageStock = false; viewReports = false; manageExp = false }
+                                    StaffRole.STOCK_MANAGER -> { overridePrice = false; cancelBills = false; deleteProds = false; manageStock = true; viewReports = true; manageExp = false }
+                                    else -> {}
+                                }
+                            }, label = { Text(r.label) })
+                        }
+                    }
+                    PermRow("Override Selling Price", overridePrice) { overridePrice = it }
+                    PermRow("Cancel / Return Bills", cancelBills) { cancelBills = it }
+                    PermRow("Delete Products", deleteProds) { deleteProds = it }
+                    PermRow("Manage Stock", manageStock) { manageStock = it }
+                    PermRow("View Reports", viewReports) { viewReports = it }
+                    PermRow("Manage Expenses", manageExp) { manageExp = it }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveStaff(null, name, email, "", role, overridePrice, cancelBills, deleteProds, manageStock, viewReports, manageExp)
+                        showStaffDialog = false
+                    },
+                    enabled = name.isNotBlank()
+                ) { Text(strings.save) }
+            },
+            dismissButton = { TextButton(onClick = { showStaffDialog = false }) { Text(strings.cancel) } }
+        )
+    }
+}
+
+@Composable
+private fun PermRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = checked, onCheckedChange = onChange)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+fun ShiftsScreen(
+    shop: Shop,
+    openShift: Shift?,
+    shifts: List<Shift>,
+    onBack: () -> Unit,
+    onOpenShift: (Double) -> Unit,
+    onCloseShift: (Shift, Double) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val cur = shop.currency
+    var openingStr by remember { mutableStateOf("0") }
+    var closingStr by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        SubScreenHeader(strings.shiftsAndDrawer, onBack)
+        LazyColumn(
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                CleanCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (openShift == null) {
+                            Text("No Active Shift", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = openingStr,
+                                onValueChange = { openingStr = it },
+                                label = { Text("${strings.openingCash} ($cur)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = { onOpenShift(openingStr.toDoubleOrNull() ?: 0.0) },
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) { Text(strings.openShift) }
+                        } else {
+                            val expected = openShift.openingCash + openShift.cashSales
+                            Text("Active Shift • ${openShift.cashierName}", style = MaterialTheme.typography.titleMedium)
+                            Text("${strings.openingCash}: ${formatMoney(openShift.openingCash, cur)}", color = InkSecondary)
+                            Text("Cash Sales: ${formatMoney(openShift.cashSales, cur)}", color = BrandTeal)
+                            Text("${strings.expectedCash}: ${formatMoney(expected, cur)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            OutlinedTextField(
+                                value = closingStr,
+                                onValueChange = { closingStr = it },
+                                label = { Text("${strings.closingCash} ($cur)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = { onCloseShift(openShift, closingStr.toDoubleOrNull() ?: expected) },
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) { Text(strings.closeShift) }
+                        }
+                    }
+                }
+            }
+            if (shifts.isEmpty()) {
+                item { EmptyStatePanel(Icons.Default.PointOfSale, strings.noData, "Open a shift to track cash drawer balances accurately.") }
+            } else {
+                items(shifts, key = { it.id }) { s ->
+                    CleanCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(s.cashierName, style = MaterialTheme.typography.titleSmall)
+                                Text("Open: ${formatMoney(s.openingCash, cur)} • Sales: ${formatMoney(s.cashSales, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                                Text(formatDateTime(s.openedAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = InkTertiary)
+                            }
+                            StatusPill(
+                                text = s.status,
+                                textColor = if (s.status == "OPEN") StatusSuccess else InkSecondary,
+                                backgroundColor = if (s.status == "OPEN") StatusSuccessBg else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SuperAdminScreen(
+    allShops: List<Shop>,
+    onBack: () -> Unit,
+    onUpdateSubscription: (String, SubscriptionStatus, SubscriptionPlan, Int) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        SubScreenHeader(strings.superAdminPanel, onBack)
+        if (allShops.isEmpty()) {
+            EmptyStatePanel(Icons.Default.AdminPanelSettings, strings.noData, "Registered tenant shops appear here for subscription management.")
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(allShops, key = { it.id }) { tenant ->
+                    val status = SubscriptionStatus.safeValueOf(tenant.subscriptionStatus)
+                    val sColor = when (status) {
+                        SubscriptionStatus.ACTIVE -> StatusSuccess
+                        SubscriptionStatus.TRIAL -> BrandTeal
+                        else -> StatusDanger
+                    }
+                    val sBg = when (status) {
+                        SubscriptionStatus.ACTIVE -> StatusSuccessBg
+                        SubscriptionStatus.TRIAL -> BrandTealContainer
+                        else -> StatusDangerBg
+                    }
+                    CleanCard {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(tenant.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "${BusinessType.safeValueOf(tenant.businessType).label} • ${tenant.subscriptionPlan} • Exp: ${formatShortDate(tenant.trialEndsAt?.toDate()?.time)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = InkSecondary
+                                    )
+                                }
+                                StatusPill(status.name, sColor, sBg)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { onUpdateSubscription(tenant.id, SubscriptionStatus.ACTIVE, SubscriptionPlan.PRO, 30) }) {
+                                    Text("Activate 30d")
+                                }
+                                OutlinedButton(onClick = { onUpdateSubscription(tenant.id, SubscriptionStatus.ACTIVE, SubscriptionPlan.ENTERPRISE, 365) }) {
+                                    Text("1 Yr Pro")
+                                }
+                                TextButton(onClick = { onUpdateSubscription(tenant.id, SubscriptionStatus.SUSPENDED, SubscriptionPlan.safeValueOf(tenant.subscriptionPlan), 0) }) {
+                                    Text("Suspend", color = StatusDanger)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
