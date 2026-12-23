@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,21 +16,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Exposure
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -38,18 +46,21 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,14 +69,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.PrinterType
 import com.example.data.Product
@@ -128,6 +144,7 @@ fun InventoryScreen(
     var editorProduct by remember { mutableStateOf<Product?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var editorInitialBarcode by remember { mutableStateOf("") }
+    var editorResetKey by remember { mutableIntStateOf(0) }
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var labelTarget by remember { mutableStateOf<Product?>(null) }
     var deleteConfirm by remember { mutableStateOf<Product?>(null) }
@@ -136,6 +153,7 @@ fun InventoryScreen(
         if (!prefillNewBarcode.isNullOrBlank()) {
             editorProduct = null
             editorInitialBarcode = prefillNewBarcode
+            editorResetKey++
             showEditor = true
             onConsumePrefillBarcode()
         }
@@ -145,15 +163,24 @@ fun InventoryScreen(
         if (autoOpenAddProduct) {
             editorProduct = null
             editorInitialBarcode = ""
+            editorResetKey++
             showEditor = true
             onConsumeAutoOpenAdd()
         }
     }
 
     val thirtyDays = remember { System.currentTimeMillis() + 30L * 86_400_000L }
-    val filtered = remember(products, search, selectedTab) {
+    val totalStockValue = remember(products) {
+        products.sumOf { it.stockQty.coerceAtLeast(0.0) * it.purchasePrice }
+    }
+    val productUnitsById = remember(products) {
+        buildMap(products.size) {
+            for (p in products) put(p.id, p.unit)
+        }
+    }
+    val filtered = remember(products, search, selectedTab, thirtyDays) {
+        val q = search.trim()
         products.filter { p ->
-            val q = search.trim()
             val qOk = q.isEmpty() || p.name.contains(q, true) || p.barcode.contains(q, true) || p.sku.contains(q, true)
             val tabOk = when (selectedTab) {
                 1 -> p.stockQty > 0 && p.stockQty <= p.minStock
@@ -166,14 +193,16 @@ fun InventoryScreen(
         }
     }
 
-    val tabs = listOf(
-        strings.allItems,
-        strings.lowStock,
-        strings.outOfStock,
-        strings.overstock,
-        strings.expiring,
-        strings.stockMovements
-    )
+    val tabs = remember(strings) {
+        listOf(
+            strings.allItems,
+            strings.lowStock,
+            strings.outOfStock,
+            strings.overstock,
+            strings.expiring,
+            strings.stockMovements
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -192,12 +221,14 @@ fun InventoryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
-                        Text(strings.navInventory, style = MaterialTheme.typography.headlineMedium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.navInventory, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
                         Text(
-                            "${products.size} items • ${strings.stockValue}: ${formatMoney(products.sumOf { it.stockQty.coerceAtLeast(0.0) * it.purchasePrice }, cur)}",
+                            "${products.size} items • ${strings.stockValue}: ${formatMoney(totalStockValue, cur)}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = InkSecondary
+                            color = InkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     IconButton(
@@ -209,28 +240,35 @@ fun InventoryScreen(
                         Icon(Icons.Default.Download, contentDescription = strings.exportCsv)
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text(strings.searchBarcodeHint) },
+                    placeholder = { Text(strings.searchBarcodeHint, maxLines = 1) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = if (search.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.fillMaxWidth().testTag("inventory_search_input")
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(tabs.indices.toList()) { idx ->
+                    itemsIndexed(tabs, key = { idx, _ -> "inv_tab_$idx" }) { idx, label ->
                         com.example.ui.components.CleanPillChip(
-                            label = tabs[idx],
+                            label = label,
                             selected = selectedTab == idx,
                             onClick = { selectedTab = idx }
                         )
                     }
                 }
             }
-            androidx.compose.material3.HorizontalDivider(color = com.example.ui.theme.BorderHairline)
+            HorizontalDivider(color = com.example.ui.theme.BorderHairline)
 
             if (selectedTab == 5) {
                 if (movements.isEmpty()) {
@@ -240,7 +278,7 @@ fun InventoryScreen(
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(movements, key = { it.id }) { m ->
+                        items(movements, key = { it.id }, contentType = { "movement" }) { m ->
                             val isPos = m.qtyDelta >= 0
                             CleanCard {
                                 Row(
@@ -253,7 +291,7 @@ fun InventoryScreen(
                                         Text("${m.type} • ${m.reason}", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
                                         Text("${m.actorName} • ${formatDateTime(m.createdAt?.toDate())}", style = MaterialTheme.typography.labelSmall, color = InkTertiary)
                                     }
-                                    val prodUnit = products.firstOrNull { it.id == m.productId }?.unit?.takeIf { it.isNotBlank() } ?: ""
+                                    val prodUnit = productUnitsById[m.productId].orEmpty()
                                     StatusPill(
                                         text = "${if (isPos) "+" else ""}${formatQty(m.qtyDelta)}${if (prodUnit.isNotBlank()) " $prodUnit" else ""}",
                                         textColor = if (isPos) StatusSuccess else StatusDanger,
@@ -266,13 +304,13 @@ fun InventoryScreen(
                 }
             } else {
                 if (filtered.isEmpty()) {
-                    EmptyStatePanel(Icons.Default.Inventory2, strings.noData, "Tap + to add your first product with barcode & pricing.")
+                    EmptyStatePanel(Icons.Default.Inventory2, strings.noData, "Tap + to add your first product quickly.")
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 88.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filtered, key = { it.id }) { p ->
+                        items(filtered, key = { it.id }, contentType = { "product" }) { p ->
                             val badgeColor = when {
                                 p.stockQty <= 0 -> StatusDanger
                                 p.stockQty <= p.minStock -> StatusWarning
@@ -283,76 +321,127 @@ fun InventoryScreen(
                                 p.stockQty <= p.minStock -> StatusWarningBg
                                 else -> BrandTealContainer
                             }
-                            CleanCard(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (p.imageUri.isNotBlank()) {
-                                        AsyncImage(
-                                            model = p.imageUri,
-                                            contentDescription = p.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Default.Inventory2, contentDescription = null, tint = InkSecondary)
-                                        }
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            "${p.category}${if (p.barcode.isNotBlank()) " • ${p.barcode}" else ""}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = InkSecondary
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            StatusPill("${formatQty(p.stockQty)} ${p.unit}", badgeColor, badgeBg)
-                                            Text(
-                                                formatMoney(p.sellingPrice, cur),
-                                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface
+                            CleanCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    editorProduct = p
+                                    editorInitialBarcode = p.barcode
+                                    editorResetKey++
+                                    showEditor = true
+                                }
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (p.imageUri.isNotBlank()) {
+                                            AsyncImage(
+                                                model = p.imageUri,
+                                                contentDescription = p.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
                                             )
-                                        }
-                                        if (p.expiryDateMillis != null && p.expiryDateMillis > 0) {
-                                            Text(
-                                                "Exp: ${formatShortDate(p.expiryDateMillis)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (p.expiryDateMillis <= thirtyDays) StatusDanger else InkTertiary
-                                            )
-                                        }
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Row {
-                                            IconButton(onClick = { labelTarget = p }) {
-                                                Icon(Icons.Default.QrCode2, contentDescription = strings.barcodeLabel, modifier = Modifier.size(20.dp))
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(46.dp)
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Default.Inventory2, contentDescription = null, tint = InkSecondary, modifier = Modifier.size(22.dp))
                                             }
-                                            if (permissions.canManageStock) {
-                                                IconButton(onClick = { adjustTarget = p }) {
-                                                    Icon(Icons.Default.Exposure, contentDescription = strings.adjustStock, modifier = Modifier.size(20.dp))
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = p.name,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            val meta = buildString {
+                                                append(p.category.ifBlank { "General" })
+                                                if (p.barcode.isNotBlank()) append(" • ${p.barcode}")
+                                                if (p.expiryDateMillis != null && p.expiryDateMillis > 0) {
+                                                    append(" • Exp ${formatShortDate(p.expiryDateMillis)}")
                                                 }
                                             }
-                                            IconButton(onClick = {
+                                            Text(
+                                                text = meta,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (p.expiryDateMillis != null && p.expiryDateMillis in 1..thirtyDays) StatusDanger else InkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = formatMoney(p.sellingPrice, cur),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = BrandTeal,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            StatusPill("${formatQty(p.stockQty)} ${p.unit}", badgeColor, badgeBg)
+                                        }
+                                    }
+                                    HorizontalDivider(color = com.example.ui.theme.BorderHairline)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (permissions.canManageStock) {
+                                            TextButton(
+                                                onClick = { adjustTarget = p },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(Icons.Default.Exposure, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Stock", maxLines = 1)
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = { labelTarget = p },
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Label", maxLines = 1)
+                                        }
+                                        TextButton(
+                                            onClick = {
                                                 editorProduct = p
                                                 editorInitialBarcode = p.barcode
+                                                editorResetKey++
                                                 showEditor = true
-                                            }) {
-                                                Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(20.dp))
-                                            }
-                                            if (permissions.canDeleteProducts) {
-                                                IconButton(onClick = { deleteConfirm = p }) {
-                                                    Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = StatusDanger, modifier = Modifier.size(20.dp))
-                                                }
+                                            },
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(strings.edit, maxLines = 1)
+                                        }
+                                        if (permissions.canDeleteProducts) {
+                                            IconButton(
+                                                onClick = { deleteConfirm = p },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = StatusDanger, modifier = Modifier.size(19.dp))
                                             }
                                         }
                                     }
@@ -368,6 +457,7 @@ fun InventoryScreen(
             onClick = {
                 editorProduct = null
                 editorInitialBarcode = ""
+                editorResetKey++
                 showEditor = true
             },
             containerColor = MaterialTheme.colorScheme.primary,
@@ -382,18 +472,25 @@ fun InventoryScreen(
     }
 
     if (showEditor) {
-        ProductEditorDialog(
-            currency = cur,
-            existing = editorProduct,
-            initialBarcode = editorInitialBarcode,
-            existingProducts = products,
-            onScanBarcode = { onPicked -> onOpenScannerForBarcode(onPicked) },
-            onDismiss = { showEditor = false },
-            onSave = { name, barcode, sku, cat, brand, cost, sell, wholesale, stock, minS, maxS, unit, variant, batch, expMs, sup, img ->
-                showEditor = false
-                onSaveProduct(editorProduct?.id, name, barcode, sku, cat, brand, cost, sell, wholesale, stock, minS, maxS, unit, variant, batch, expMs, sup, img)
-            }
-        )
+        key(editorResetKey) {
+            ProductEditorDialog(
+                currency = cur,
+                existing = editorProduct,
+                initialBarcode = editorInitialBarcode,
+                existingProducts = products,
+                onScanBarcode = { onPicked -> onOpenScannerForBarcode(onPicked) },
+                onDismiss = { showEditor = false },
+                onSave = { name, barcode, sku, cat, brand, cost, sell, wholesale, stock, minS, maxS, unit, variant, batch, expMs, sup, img, addAnother ->
+                    onSaveProduct(editorProduct?.id, name, barcode, sku, cat, brand, cost, sell, wholesale, stock, minS, maxS, unit, variant, batch, expMs, sup, img)
+                    if (addAnother && editorProduct == null) {
+                        editorInitialBarcode = ""
+                        editorResetKey++
+                    } else {
+                        showEditor = false
+                    }
+                }
+            )
+        }
     }
 
     adjustTarget?.let { p ->
@@ -512,6 +609,11 @@ fun InventoryScreen(
     }
 }
 
+private fun formatCleanNum(value: Double?): String {
+    if (value == null || value == 0.0) return ""
+    return if (value % 1.0 == 0.0) value.toLong().toString() else com.example.ui.components.UnitUtils.formatQtyPlain(value)
+}
+
 @Composable
 private fun ProductEditorDialog(
     currency: String,
@@ -522,7 +624,7 @@ private fun ProductEditorDialog(
     onDismiss: () -> Unit,
     onSave: (
         String, String, String, String, String, Double, Double, Double,
-        Double, Double, Double, String, String, String, Long?, String, String
+        Double, Double, Double, String, String, String, Long?, String, String, Boolean
     ) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -531,12 +633,12 @@ private fun ProductEditorDialog(
     var sku by remember { mutableStateOf(existing?.sku ?: "") }
     var category by remember { mutableStateOf(existing?.category ?: "General") }
     var brand by remember { mutableStateOf(existing?.brand ?: "") }
-    var cost by remember { mutableStateOf(existing?.purchasePrice?.toString() ?: "") }
-    var sell by remember { mutableStateOf(existing?.sellingPrice?.toString() ?: "") }
-    var wholesale by remember { mutableStateOf(existing?.wholesalePrice?.toString() ?: "") }
-    var stock by remember { mutableStateOf(existing?.stockQty?.toString() ?: "0") }
-    var minStock by remember { mutableStateOf(existing?.minStock?.toString() ?: "5") }
-    var maxStock by remember { mutableStateOf(existing?.maxStock?.toString() ?: "500") }
+    var cost by remember { mutableStateOf(formatCleanNum(existing?.purchasePrice)) }
+    var sell by remember { mutableStateOf(formatCleanNum(existing?.sellingPrice)) }
+    var wholesale by remember { mutableStateOf(formatCleanNum(existing?.wholesalePrice)) }
+    var stock by remember { mutableStateOf(if (existing == null) "" else com.example.ui.components.UnitUtils.formatQtyPlain(existing.stockQty)) }
+    var minStock by remember { mutableStateOf(if (existing == null) "5" else com.example.ui.components.UnitUtils.formatQtyPlain(existing.minStock)) }
+    var maxStock by remember { mutableStateOf(if (existing == null) "500" else com.example.ui.components.UnitUtils.formatQtyPlain(existing.maxStock)) }
     var unit by remember { mutableStateOf(existing?.unit ?: "pcs") }
     var variant by remember { mutableStateOf(existing?.variant ?: "") }
     var batch by remember { mutableStateOf(existing?.batchNumber ?: "") }
@@ -547,6 +649,7 @@ private fun ProductEditorDialog(
     }
     var supplierName by remember { mutableStateOf(existing?.supplierName ?: "") }
     var imageUri by remember { mutableStateOf(existing?.imageUri ?: "") }
+    var showMoreDetails by remember { mutableStateOf(false) }
 
     val dialogContext = LocalContext.current
     val photoPicker = rememberLauncherForActivityResult(
@@ -565,112 +668,306 @@ private fun ProductEditorDialog(
     val costVal = cost.toDoubleOrNull() ?: 0.0
     val sellVal = sell.toDoubleOrNull() ?: 0.0
     val marginPct = if (sellVal > 0 && costVal > 0) ((sellVal - costVal) / sellVal) * 100.0 else null
+    val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(unit)
 
-    AlertDialog(
+    fun dispatchSave(addAnother: Boolean) {
+        val expMs = if (expiryStr.isBlank()) null else try {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(expiryStr.trim())?.time
+        } catch (_: Exception) { null }
+        onSave(
+            name.trim(),
+            barcode.trim(),
+            sku.trim(),
+            category.trim().ifBlank { "General" },
+            brand.trim(),
+            cost.toDoubleOrNull() ?: 0.0,
+            sell.toDoubleOrNull() ?: 0.0,
+            wholesale.toDoubleOrNull() ?: 0.0,
+            stock.toDoubleOrNull() ?: 0.0,
+            minStock.toDoubleOrNull() ?: 5.0,
+            maxStock.toDoubleOrNull() ?: 500.0,
+            cleanUnit,
+            variant.trim(),
+            batch.trim(),
+            expMs,
+            supplierName.trim(),
+            imageUri,
+            addAnother
+        )
+    }
+
+    val canSave = name.isNotBlank() && (sell.toDoubleOrNull() ?: -1.0) >= 0.0 && sell.isNotBlank()
+
+    Dialog(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnClickOutside = false,
-            dismissOnBackPress = false
-        ),
-        title = { Text(if (existing == null) strings.addProduct else strings.edit) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("${strings.productName}*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("product_name_input"))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = barcode,
-                        onValueChange = { barcode = it },
-                        label = { Text(strings.barcode) },
-                        isError = duplicateBarcode,
-                        supportingText = if (duplicateBarcode) { { Text("Another product already uses this barcode") } } else null,
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("product_barcode_input")
-                    )
-                    IconButton(onClick = { onScanBarcode { code -> barcode = code } }) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode)
-                    }
-                }
-                val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(unit)
-                Text(
-                    text = "${strings.unit} *",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = InkSecondary
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(com.example.ui.components.UnitUtils.STANDARD_UNITS) { u ->
-                        com.example.ui.components.CleanPillChip(
-                            label = u,
-                            selected = cleanUnit.equals(u, ignoreCase = true),
-                            onClick = { unit = u },
-                            modifier = Modifier.testTag("unit_chip_$u")
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .widthIn(max = 520.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, com.example.ui.theme.BorderHairline)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (existing == null) strings.addProduct else strings.edit,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = if (existing == null) "Enter name & price — done in seconds" else "Update item details",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = InkSecondary
                         )
                     }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = strings.close)
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text(strings.sku) }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Custom ${strings.unit}") }, singleLine = true, modifier = Modifier.weight(1f).testTag("product_unit_input"))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(strings.category) }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text(strings.brand) }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = cost, onValueChange = { cost = it }, label = { Text("Cost ($currency/$cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = sell, onValueChange = { sell = it }, label = { Text("Price ($currency/$cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f).testTag("product_sell_input"))
-                }
-                if (marginPct != null) {
-                    Text(
-                        text = if (sellVal < costVal) "⚠ Selling below cost price (${"%.1f".format(marginPct)}%)" else "Profit margin: ${"%.1f".format(marginPct)}% (${formatMoney(sellVal - costVal, currency)} / $cleanUnit)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (sellVal < costVal) StatusDanger else StatusSuccess
-                    )
-                }
-                OutlinedTextField(value = wholesale, onValueChange = { wholesale = it }, label = { Text("${strings.wholesalePrice} ($currency / $cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = stock, onValueChange = { stock = it }, label = { Text("Stock ($cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = minStock, onValueChange = { minStock = it }, label = { Text("Min ($cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = maxStock, onValueChange = { maxStock = it }, label = { Text("Max ($cleanUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = variant, onValueChange = { variant = it }, label = { Text(strings.variant) }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text(strings.batchNumber) }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                OutlinedTextField(value = expiryStr, onValueChange = { expiryStr = it }, label = { Text("Expiry (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = supplierName, onValueChange = { supplierName = it }, label = { Text(strings.supplier) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(
-                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth()
+                HorizontalDivider(color = com.example.ui.theme.BorderHairline)
+
+                // Simple, spacious form body
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (imageUri.isBlank()) "Pick Product Photo" else "Photo Attached (Change)")
+                    // 1. Product Name
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("${strings.productName} *") },
+                        placeholder = { Text("e.g. Biscuits, Sugar 1kg") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("product_name_input")
+                    )
+
+                    // 2. Selling Price & Cost Price (clean 2-column row, short non-wrapping labels)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = sell,
+                            onValueChange = { sell = it },
+                            label = { Text("Sell Price *") },
+                            prefix = { Text("$currency ", color = InkSecondary) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("product_sell_input")
+                        )
+                        OutlinedTextField(
+                            value = cost,
+                            onValueChange = { cost = it },
+                            label = { Text("Cost Price") },
+                            prefix = { Text("$currency ", color = InkSecondary) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (marginPct != null) {
+                        val isLoss = sellVal < costVal
+                        StatusPill(
+                            text = if (isLoss) {
+                                "Loss: ${"%.1f".format(marginPct)}% (${formatMoney(sellVal - costVal, currency)})"
+                            } else {
+                                "Profit: ${formatMoney(sellVal - costVal, currency)} / $cleanUnit (${"%.0f".format(marginPct)}%)"
+                            },
+                            textColor = if (isLoss) StatusDanger else StatusSuccess,
+                            backgroundColor = if (isLoss) StatusDangerBg else StatusSuccessBg
+                        )
+                    }
+
+                    // 3. Stock Qty & Unit quick chips
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = stock,
+                            onValueChange = { stock = it },
+                            label = { Text("Stock Qty") },
+                            placeholder = { Text("0") },
+                            suffix = { Text(cleanUnit, color = InkSecondary) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = barcode,
+                            onValueChange = { barcode = it },
+                            label = { Text(strings.barcode) },
+                            placeholder = { Text("Optional") },
+                            isError = duplicateBarcode,
+                            trailingIcon = {
+                                IconButton(onClick = { onScanBarcode { code -> barcode = code } }) {
+                                    Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode, tint = BrandTeal)
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .testTag("product_barcode_input")
+                        )
+                    }
+                    if (duplicateBarcode) {
+                        Text(
+                            text = "Another item already uses this barcode",
+                            color = StatusDanger,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.unit,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = InkSecondary
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(com.example.ui.components.UnitUtils.STANDARD_UNITS) { u ->
+                                com.example.ui.components.CleanPillChip(
+                                    label = u,
+                                    selected = cleanUnit.equals(u, ignoreCase = true),
+                                    onClick = { unit = u },
+                                    modifier = Modifier.testTag("unit_chip_$u")
+                                )
+                            }
+                        }
+                    }
+
+                    // 4. Collapsible Optional Advanced Fields
+                    Surface(
+                        onClick = { showMoreDetails = !showMoreDetails },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "More details (optional)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = BrandTeal
+                            )
+                            Icon(
+                                imageVector = if (showMoreDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showMoreDetails) "Hide more details" else "Show more details",
+                                tint = BrandTeal
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showMoreDetails) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(strings.category) }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text(strings.brand) }, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text(strings.sku) }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Custom Unit") }, singleLine = true, modifier = Modifier.weight(1f).testTag("product_unit_input"))
+                            }
+                            OutlinedTextField(
+                                value = wholesale,
+                                onValueChange = { wholesale = it },
+                                label = { Text("${strings.wholesalePrice} ($currency)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(value = minStock, onValueChange = { minStock = it }, label = { Text("Low Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = maxStock, onValueChange = { maxStock = it }, label = { Text("Max Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(value = variant, onValueChange = { variant = it }, label = { Text(strings.variant) }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text("Batch No") }, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            OutlinedTextField(value = expiryStr, onValueChange = { expiryStr = it }, label = { Text("Expiry (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = supplierName, onValueChange = { supplierName = it }, label = { Text(strings.supplier) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedButton(
+                                onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (imageUri.isBlank()) "Pick Product Photo" else "Photo Attached (Change)")
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = com.example.ui.theme.BorderHairline)
+
+                // Footer action buttons
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (existing == null) {
+                        OutlinedButton(
+                            onClick = { dispatchSave(addAnother = true) },
+                            enabled = canSave,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("save_and_next_product_button")
+                        ) {
+                            Text("Save & Next", maxLines = 1)
+                        }
+                    } else {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(strings.cancel)
+                        }
+                    }
+                    Button(
+                        onClick = { dispatchSave(addAnother = false) },
+                        enabled = canSave,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = com.example.ui.theme.ActionGreen,
+                            contentColor = Color(0xFF052E16)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("save_product_button")
+                    ) {
+                        Text(strings.save, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val expMs = if (expiryStr.isBlank()) null else try {
-                        SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(expiryStr.trim())?.time
-                    } catch (_: Exception) { null }
-                    onSave(
-                        name, barcode, sku, category, brand,
-                        cost.toDoubleOrNull() ?: 0.0,
-                        sell.toDoubleOrNull() ?: 0.0,
-                        wholesale.toDoubleOrNull() ?: 0.0,
-                        stock.toDoubleOrNull() ?: 0.0,
-                        minStock.toDoubleOrNull() ?: 5.0,
-                        maxStock.toDoubleOrNull() ?: 500.0,
-                        com.example.ui.components.UnitUtils.normalizeUnit(unit), variant, batch, expMs, supplierName, imageUri
-                    )
-                },
-                enabled = name.isNotBlank(),
-                modifier = Modifier.testTag("save_product_button")
-            ) { Text(strings.save) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
-    )
+        }
+    }
 }

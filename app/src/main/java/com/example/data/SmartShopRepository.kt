@@ -150,6 +150,7 @@ class SmartShopRepository(
                     snap.toObjects(Shop::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
+                .flowOn(Dispatchers.Default)
                 .logFirestoreErrors(uid, "shops")
         )
     }
@@ -163,6 +164,7 @@ class SmartShopRepository(
                     snap.toObjects(Shop::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
+                .flowOn(Dispatchers.Default)
                 .logFirestoreErrors(uid, "shops")
         )
     }
@@ -309,6 +311,7 @@ class SmartShopRepository(
                     snap.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.name.lowercase(Locale.getDefault()) }
                 }
+                .flowOn(Dispatchers.Default)
                 .logFirestoreErrors(uid, "shops/$shopId/products")
         )
     }
@@ -470,6 +473,7 @@ class SmartShopRepository(
                     snap.toObjects(HeldBill::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
+                .flowOn(Dispatchers.Default)
                 .logFirestoreErrors(uid, "shops/$shopId/heldBills")
         )
     }

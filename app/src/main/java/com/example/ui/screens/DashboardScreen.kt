@@ -171,8 +171,8 @@ fun DashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Greeting & Shop Header
         item {
@@ -279,7 +279,7 @@ fun DashboardScreen(
             }
         }
 
-        // Cash Register Card
+        // Cash Register Card (compact & balanced side-by-side layout)
         item {
             CleanCard(
                 modifier = Modifier
@@ -287,57 +287,71 @@ fun DashboardScreen(
                     .testTag("dashboard_cash_register_card"),
                 onClick = onOpenShifts
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = strings.cashRegister,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
                                 text = if (openShift != null) "${strings.cashInHand} • Shift open" else strings.cashInHand,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkSecondary
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (openShift != null) StatusSuccess else InkSecondary
                             )
                         }
                         Text(
                             text = strings.viewCashLedger,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = BrandTeal,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { onOpenShifts() }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                         )
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = formatMoney(cashInHand, cur),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = InkPrimary
-                    )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
                     ) {
                         Text(
-                            text = "Cash in: ${formatMoney(metrics.todayCashSales, cur)}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = StatusSuccess
+                            text = formatMoney(cashInHand, cur),
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = "Expenses: ${formatMoney(metrics.todayExpenses, cur)}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = if (metrics.todayExpenses > 0) StatusDanger else InkSecondary
-                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "In: ${formatMoney(metrics.todayCashSales, cur)}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = StatusSuccess,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "Exp: ${formatMoney(metrics.todayExpenses, cur)}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (metrics.todayExpenses > 0) StatusDanger else InkSecondary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -474,18 +488,21 @@ fun DashboardScreen(
         // Animated Weekly Sales Bar Chart
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     SectionHeader(
                         title = strings.weeklySalesChart,
                         trailing = {
                             Text(
                                 text = formatMoney(metrics.weeklySales.sumOf { it.amount }, cur),
-                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
                                 color = BrandTeal
                             )
                         }
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(10.dp))
                     WeeklySalesBarChart(points = metrics.weeklySales)
                 }
             }
@@ -573,13 +590,13 @@ private fun HeroSalesProfitCard(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, BorderHairline)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Segmented Sales | Profit Pill Toggle
             Surface(
@@ -649,8 +666,8 @@ private fun HeroSalesProfitCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -936,7 +953,7 @@ private fun QuickActionTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(56.dp),
+        modifier = modifier.height(64.dp),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, BorderHairline)
@@ -946,11 +963,12 @@ private fun QuickActionTile(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.padding(horizontal = 4.dp)
         ) {
-            Icon(icon, contentDescription = label, tint = BrandTeal, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(2.dp))
+            Icon(icon, contentDescription = label, tint = BrandTeal, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = InkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -973,7 +991,7 @@ private fun WeeklySalesBarChart(points: List<DailySalePoint>) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(112.dp)
         ) {
             if (points.isEmpty()) return@Canvas
             val slotW = size.width / points.size
