@@ -211,11 +211,17 @@ private fun AuthenticatedSmartShopApp(
     var autoOpenAddProduct by remember { mutableStateOf(false) }
 
     val notify: (String) -> Unit = remember(scope, snackbarHostState) {
-        { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+        { msg ->
+            scope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(msg)
+            }
+        }
     }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { msg ->
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
         }
     }
@@ -592,7 +598,7 @@ private fun SellTabHost(
         onOpenScanner = onOpenScanner,
         confirmScanMode = confirmScanMode,
         onToggleConfirmScanMode = viewModel::toggleConfirmScanMode,
-        nextBillNumber = (shop.lastBillNumber + 1L).toInt().coerceAtLeast(invoiceCount + 1),
+        nextBillNumber = (shop.lastBillNumber + 1L).toInt().coerceAtLeast(1),
         isGridMode = posGridMode,
         onToggleGridMode = { viewModel.setPosGridMode(!posGridMode) },
         onReceiptShared = viewModel::markReceiptShared,

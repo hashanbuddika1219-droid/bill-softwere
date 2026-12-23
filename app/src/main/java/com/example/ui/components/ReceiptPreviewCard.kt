@@ -179,9 +179,15 @@ fun ReceiptPreviewCard(
                     value = formatMoney(invoice.grandTotal, cur),
                     bold = true
                 )
-                ReceiptMoneyRow("Paid (${invoice.paymentMethod})", formatMoney(invoice.paidAmount, cur))
+                val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
+                    .takeIf { it > 0.0 } ?: invoice.paidAmount
+                val paidLabel = when {
+                    invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0 -> "Cash Given"
+                    else -> "Paid (${invoice.paymentMethod})"
+                }
+                ReceiptMoneyRow(paidLabel, formatMoney(totalGiven, cur))
                 if (invoice.changeAmount > 0.0) {
-                    ReceiptMoneyRow("Change", formatMoney(invoice.changeAmount, cur))
+                    ReceiptMoneyRow("Change", formatMoney(invoice.changeAmount, cur), bold = true)
                 }
                 if (invoice.creditAmount > 0.0) {
                     ReceiptMoneyRow("Bill Credit", formatMoney(invoice.creditAmount, cur), bold = true)

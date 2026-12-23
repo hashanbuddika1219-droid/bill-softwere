@@ -233,7 +233,10 @@ object ReportExporter {
         canvas.drawText("TOTAL", margin, y, boldLeft.apply { textSize = 13f })
         canvas.drawText("$cur ${"%.2f".format(invoice.grandTotal)}", pageWidth - margin, y, boldRight.apply { textSize = 13f })
         y += 18f
-        meta("Paid (${invoice.paymentMethod})", "$cur ${"%.2f".format(invoice.paidAmount)}")
+        val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
+            .takeIf { it > 0.0 } ?: invoice.paidAmount
+        val paidLabel = if (invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0) "Cash Given" else "Paid (${invoice.paymentMethod})"
+        meta(paidLabel, "$cur ${"%.2f".format(totalGiven)}")
         if (invoice.changeAmount > 0.0) meta("Change", "$cur ${"%.2f".format(invoice.changeAmount)}")
         if (invoice.creditAmount > 0.0) meta("Credit Due", "$cur ${"%.2f".format(invoice.creditAmount)}")
 

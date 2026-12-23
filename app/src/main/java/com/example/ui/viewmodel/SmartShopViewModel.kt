@@ -543,8 +543,6 @@ class SmartShopViewModel(
             }
             current.copy(items = updated)
         }
-        val qtyStr = com.example.ui.components.UnitUtils.formatQtyClean(safeQty)
-        _messages.tryEmit("Added: ${product.name} • $qtyStr $cleanUnit")
     }
 
     fun addProductToCart(product: Product) {
@@ -759,7 +757,6 @@ class SmartShopViewModel(
                 heldBillIdToDelete = c.resumedHeldBillId
             ).onSuccess { invoice ->
                 _cart.value = CartState()
-                _messages.tryEmit("Saved ${invoice.invoiceNumber}")
                 onCompleted(invoice)
             }.onFailure {
                 _messages.tryEmit(it.localizedMessage ?: "Checkout failed")

@@ -128,7 +128,10 @@ object LocalMediaHelper {
             sb.appendLine("Tax: ${formatMoney(invoice.taxAmount, cur)}")
         }
         sb.appendLine("*TOTAL: ${formatMoney(invoice.grandTotal, cur)}*")
-        sb.appendLine("Paid (${invoice.paymentMethod}): ${formatMoney(invoice.paidAmount, cur)}")
+        val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
+            .takeIf { it > 0.0 } ?: invoice.paidAmount
+        val paidLabel = if (invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0) "Cash Given" else "Paid (${invoice.paymentMethod})"
+        sb.appendLine("$paidLabel: ${formatMoney(totalGiven, cur)}")
         if (invoice.changeAmount > 0.0) sb.appendLine("Change: ${formatMoney(invoice.changeAmount, cur)}")
         if (invoice.creditAmount > 0.0) sb.appendLine("Credit Due: ${formatMoney(invoice.creditAmount, cur)}")
         sb.appendLine("━━━━━━━━━━━━━━")

@@ -644,7 +644,6 @@ fun PosScreen(
             onAdd = { label, price ->
                 onAddManualItem(label, price, 1.0, "pcs")
                 showQuickSaleDialog = false
-                onNotify("Added $label • ${formatMoney(price, cur)}")
             }
         )
     }
@@ -816,11 +815,12 @@ fun PosScreen(
                                 ).onSuccess { onReceiptShared() }
                                     .onFailure { onNotify(it.localizedMessage ?: "WhatsApp not available") }
                             },
-                            modifier = Modifier.weight(1f).testTag("receipt_whatsapp_button")
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1.35f).testTag("receipt_whatsapp_button")
                         ) {
-                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusSuccess)
-                            Spacer(Modifier.width(4.dp))
-                            Text("WhatsApp")
+                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusSuccess)
+                            Spacer(Modifier.width(5.dp))
+                            Text("WhatsApp", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = {
@@ -828,11 +828,12 @@ fun PosScreen(
                                     .onSuccess { onReceiptShared() }
                                     .onFailure { onNotify(it.localizedMessage ?: "PDF failed") }
                             },
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(0.95f)
                         ) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("PDF")
+                            Text("PDF", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -978,24 +979,26 @@ private fun UnifiedBillingSheet(
 ) {
     val strings = LocalAppStrings.current
     val total = cart.grandTotal(shopTaxRate)
+    fun fmtInput(v: Double): String = if (v <= 0.0) "" else if (v % 1.0 == 0.0) v.toLong().toString() else "%.2f".format(v)
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
-    var cashStr by remember { mutableStateOf(if (total > 0) "%.2f".format(total) else "") }
+    var cashStr by remember { mutableStateOf(fmtInput(total)) }
     var cardStr by remember { mutableStateOf("") }
     var bankStr by remember { mutableStateOf("") }
     var cashEditedManually by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("") }
+    var showItems by remember { mutableStateOf(cart.items.size <= 3) }
     var showDiscountAndNote by remember { mutableStateOf(cart.billDiscount > 0.0) }
     var billDiscText by remember(cart.billDiscount) {
-        mutableStateOf(if (cart.billDiscount > 0) cart.billDiscount.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } else "")
+        mutableStateOf(fmtInput(cart.billDiscount))
     }
 
     // Keep exact tender auto-synced when items/discount change unless cashier typed a custom cash amount
     LaunchedEffect(total, method) {
         if (!cashEditedManually) {
             when (method) {
-                PaymentMethod.CASH -> cashStr = if (total > 0) "%.2f".format(total) else ""
-                PaymentMethod.CARD -> cardStr = if (total > 0) "%.2f".format(total) else ""
-                PaymentMethod.BANK_TRANSFER -> bankStr = if (total > 0) "%.2f".format(total) else ""
+                PaymentMethod.CASH -> cashStr = fmtInput(total)
+                PaymentMethod.CARD -> cardStr = fmtInput(total)
+                PaymentMethod.BANK_TRANSFER -> bankStr = fmtInput(total)
                 PaymentMethod.CREDIT -> { cashStr = ""; cardStr = ""; bankStr = "" }
                 PaymentMethod.SPLIT -> {}
             }
@@ -1027,7 +1030,7 @@ private fun UnifiedBillingSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Bill #$nextBillNumber • ${cart.items.size} items",
+                    text = "Bill #$nextBillNumber • ${cart.items.size} ${if (cart.items.size == 1) "item" else "items"}",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1056,7 +1059,7 @@ private fun UnifiedBillingSheet(
                 }
                 Spacer(Modifier.height(16.dp))
             } else {
-                // Scrollable Unified Billing Content
+                // Scrollable Unified Billing Content — Total, Cash Given & Change FIRST (zero scrolling!)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1064,64 +1067,7 @@ private fun UnifiedBillingSheet(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // 1. Line Items List (compact, bold, readable)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        cart.items.forEachIndexed { idx, line ->
-                            val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(line.unit)
-                            val lineStep = com.example.ui.components.UnitUtils.defaultStepForUnit(cleanUnit)
-                            CleanCard(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = line.name,
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${formatMoney(line.unitPrice, currency)}/$cleanUnit${if (line.discount > 0) " • -${formatMoney(line.discount, currency)}" else ""}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = InkSecondary
-                                        )
-                                        Text(
-                                            text = formatMoney(line.total, currency),
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            color = BrandTeal
-                                        )
-                                    }
-                                    IconButton(onClick = { onEditLine(idx) }) {
-                                        Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(onClick = { onUpdateLineQty(idx, line.qty - lineStep) }) {
-                                        Icon(Icons.Default.Remove, contentDescription = "Decrease")
-                                    }
-                                    Text(
-                                        text = "${formatQty(line.qty)}",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum"
-                                        )
-                                    )
-                                    IconButton(onClick = { onUpdateLineQty(idx, line.qty + lineStep) }) {
-                                        Icon(Icons.Default.Add, contentDescription = "Increase")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. Highlighted Bill Total Banner
+                    // 1. Highlighted Bill Total Banner
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -1129,7 +1075,7 @@ private fun UnifiedBillingSheet(
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1182,42 +1128,35 @@ private fun UnifiedBillingSheet(
                         }
                     }
 
-                    // 3. Payment Method Selector (direct, clear, 1-tap)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Payment Method",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = InkSecondary
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(PaymentMethod.entries) { m ->
-                                val label = when (m) {
-                                    PaymentMethod.CASH -> strings.cash
-                                    PaymentMethod.CARD -> strings.card
-                                    PaymentMethod.BANK_TRANSFER -> strings.bankTransfer
-                                    PaymentMethod.CREDIT -> strings.credit
-                                    PaymentMethod.SPLIT -> strings.split
-                                }
-                                CleanPillChip(
-                                    label = label,
-                                    selected = method == m,
-                                    onClick = {
-                                        method = m
-                                        cashEditedManually = false
-                                        when (m) {
-                                            PaymentMethod.CASH -> { cashStr = if (total > 0) "%.2f".format(total) else ""; cardStr = ""; bankStr = "" }
-                                            PaymentMethod.CARD -> { cardStr = if (total > 0) "%.2f".format(total) else ""; cashStr = ""; bankStr = "" }
-                                            PaymentMethod.BANK_TRANSFER -> { bankStr = if (total > 0) "%.2f".format(total) else ""; cashStr = ""; cardStr = "" }
-                                            PaymentMethod.CREDIT -> { cashStr = ""; cardStr = ""; bankStr = "" }
-                                            PaymentMethod.SPLIT -> {}
-                                        }
-                                    }
-                                )
+                    // 2. Payment Method Selector (compact 1-tap row)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(PaymentMethod.entries) { m ->
+                            val label = when (m) {
+                                PaymentMethod.CASH -> strings.cash
+                                PaymentMethod.CARD -> strings.card
+                                PaymentMethod.BANK_TRANSFER -> strings.bankTransfer
+                                PaymentMethod.CREDIT -> strings.credit
+                                PaymentMethod.SPLIT -> strings.split
                             }
+                            CleanPillChip(
+                                label = label,
+                                selected = method == m,
+                                onClick = {
+                                    method = m
+                                    cashEditedManually = false
+                                    when (m) {
+                                        PaymentMethod.CASH -> { cashStr = fmtInput(total); cardStr = ""; bankStr = "" }
+                                        PaymentMethod.CARD -> { cardStr = fmtInput(total); cashStr = ""; bankStr = "" }
+                                        PaymentMethod.BANK_TRANSFER -> { bankStr = fmtInput(total); cashStr = ""; cardStr = "" }
+                                        PaymentMethod.CREDIT -> { cashStr = ""; cardStr = ""; bankStr = "" }
+                                        PaymentMethod.SPLIT -> {}
+                                    }
+                                }
+                            )
                         }
                     }
 
-                    // 4. Amount Received + Quick Cash Chips
+                    // 3. Cash Given Input (front & center with 1-tap clear + smart note chips)
                     if (method == PaymentMethod.CASH || method == PaymentMethod.SPLIT) {
                         OutlinedTextField(
                             value = cashStr,
@@ -1225,7 +1164,22 @@ private fun UnifiedBillingSheet(
                                 cashStr = it
                                 cashEditedManually = true
                             },
-                            label = { Text("${strings.cash} Received ($currency)") },
+                            label = { Text("Cash Given / සල්ලි දුන් ගාන ($currency)") },
+                            placeholder = { Text(fmtInput(total)) },
+                            textStyle = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            trailingIcon = {
+                                if (cashStr.isNotEmpty()) {
+                                    IconButton(onClick = {
+                                        cashStr = ""
+                                        cashEditedManually = true
+                                    }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear cash")
+                                    }
+                                }
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier
@@ -1233,13 +1187,14 @@ private fun UnifiedBillingSheet(
                                 .testTag("checkout_cash_input")
                         )
                         val quickCashOptions = remember(total) {
-                            listOf(
-                                "Exact" to total,
-                                "500" to 500.0,
-                                "1000" to 1000.0,
-                                "2000" to 2000.0,
-                                "5000" to 5000.0
-                            )
+                            val opts = mutableListOf<Pair<String, Double>>("Exact" to total)
+                            listOf(100.0, 500.0, 1000.0, 1500.0, 2000.0, 5000.0, 10000.0)
+                                .filter { it > total + 0.01 }
+                                .take(4)
+                                .forEach { note ->
+                                    opts.add(note.toLong().toString() to note)
+                                }
+                            opts
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(quickCashOptions) { (label, value) ->
@@ -1249,7 +1204,7 @@ private fun UnifiedBillingSheet(
                                     selected = isSelected,
                                     onClick = {
                                         cashEditedManually = (label != "Exact")
-                                        cashStr = "%.2f".format(value)
+                                        cashStr = fmtInput(value)
                                     }
                                 )
                             }
@@ -1282,10 +1237,121 @@ private fun UnifiedBillingSheet(
                         )
                     }
 
-                    // 5. Customer Picker (compact chips)
+                    // 4. Live Change / Credit Due Banner (always right under Cash Given!)
+                    val isExact = creditDue <= 0.01 && change <= 0.01
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (creditDue > 0.01) StatusDangerBg else StatusSuccessBg
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    creditDue > 0.01 -> "${strings.dueCredit} / ණය"
+                                    isExact -> "✓ Exact amount — ready!"
+                                    else -> "${strings.changeBalance} / ඉතිරි මුදල"
+                                },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (creditDue > 0.01) StatusDanger else StatusSuccess
+                            )
+                            if (!isExact) {
+                                Text(
+                                    text = formatMoney(if (creditDue > 0.01) creditDue else change, currency),
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (creditDue > 0.01) StatusDanger else StatusSuccess
+                                )
+                            }
+                        }
+                    }
+
+                    // 5. Compact Items in Bill (toggleable when long)
+                    Surface(
+                        onClick = { showItems = !showItems },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Items (${cart.items.size})",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (showItems) "Hide" else "Show / Edit",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandTeal
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = showItems) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            cart.items.forEachIndexed { idx, line ->
+                                val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(line.unit)
+                                val lineStep = com.example.ui.components.UnitUtils.defaultStepForUnit(cleanUnit)
+                                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = line.name,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${formatMoney(line.unitPrice, currency)}/$cleanUnit → ${formatMoney(line.total, currency)}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = BrandTeal
+                                            )
+                                        }
+                                        IconButton(onClick = { onEditLine(idx) }) {
+                                            Icon(Icons.Default.Edit, contentDescription = strings.edit, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(onClick = { onUpdateLineQty(idx, line.qty - lineStep) }) {
+                                            Icon(Icons.Default.Remove, contentDescription = "Decrease")
+                                        }
+                                        Text(
+                                            text = "${formatQty(line.qty)}",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            )
+                                        )
+                                        IconButton(onClick = { onUpdateLineQty(idx, line.qty + lineStep) }) {
+                                            Icon(Icons.Default.Add, contentDescription = "Increase")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 6. Customer Picker (compact chips)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = if (creditDue > 0.01) "Customer (required for credit)" else "Customer",
+                            text = if (creditDue > 0.01) "Customer (required for credit)" else "Customer (optional)",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = if (needsCustomer) StatusDanger else InkSecondary
                         )
@@ -1308,7 +1374,7 @@ private fun UnifiedBillingSheet(
                         }
                     }
 
-                    // 6. Optional Bill Discount & Notes toggle
+                    // 7. Optional Bill Discount & Notes toggle
                     TextButton(
                         onClick = { showDiscountAndNote = !showDiscountAndNote },
                         modifier = Modifier.heightIn(min = 48.dp)
@@ -1340,42 +1406,6 @@ private fun UnifiedBillingSheet(
                             )
                         }
                     }
-
-                    // 7. Live Change / Due / Ready Readout Banner
-                    val isExact = creditDue <= 0.01 && change <= 0.01
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (creditDue > 0.01) StatusDangerBg else StatusSuccessBg
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = when {
-                                    creditDue > 0.01 -> strings.dueCredit
-                                    isExact -> "✓ Exact amount — ready!"
-                                    else -> strings.changeBalance
-                                },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (creditDue > 0.01) StatusDanger else StatusSuccess
-                            )
-                            if (!isExact) {
-                                Text(
-                                    text = formatMoney(if (creditDue > 0.01) creditDue else change, currency),
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = if (creditDue > 0.01) StatusDanger else StatusSuccess
-                                )
-                            }
-                        }
-                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -1395,13 +1425,14 @@ private fun UnifiedBillingSheet(
                         .testTag("confirm_complete_sale_button")
                 ) {
                     Text(
-                        text = if (needsCustomer) {
-                            "Select a customer for credit"
-                        } else {
-                            "${strings.completeSale} • ${formatMoney(total, currency)}"
+                        text = when {
+                            needsCustomer -> "Select a customer for credit"
+                            change > 0.01 -> "${strings.completeSale} • Change ${formatMoney(change, currency)}"
+                            else -> "${strings.completeSale} • ${formatMoney(total, currency)}"
                         },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(Modifier.height(18.dp))

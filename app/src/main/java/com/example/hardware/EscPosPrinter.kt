@@ -305,9 +305,12 @@ object EscPosPrinter {
             lines.add(ReceiptLine(left = "Tax", right = "$cur ${formatPlainMoney(invoice.taxAmount)}"))
         }
         lines.add(ReceiptLine(left = "TOTAL", right = "$cur ${formatPlainMoney(invoice.grandTotal)}", bold = true, scale = 1.2f))
-        lines.add(ReceiptLine(left = "Paid (${invoice.paymentMethod})", right = "$cur ${formatPlainMoney(invoice.paidAmount)}"))
+        val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
+            .takeIf { it > 0.0 } ?: invoice.paidAmount
+        val paidLabel = if (invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0) "Cash Given" else "Paid (${invoice.paymentMethod})"
+        lines.add(ReceiptLine(left = paidLabel, right = "$cur ${formatPlainMoney(totalGiven)}"))
         if (invoice.changeAmount > 0.0) {
-            lines.add(ReceiptLine(left = "Change", right = "$cur ${formatPlainMoney(invoice.changeAmount)}"))
+            lines.add(ReceiptLine(left = "Change", right = "$cur ${formatPlainMoney(invoice.changeAmount)}", bold = true))
         }
         if (invoice.creditAmount > 0.0) {
             lines.add(ReceiptLine(left = "Bill Credit", right = "$cur ${formatPlainMoney(invoice.creditAmount)}", bold = true))
