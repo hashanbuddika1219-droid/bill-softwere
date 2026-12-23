@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/smartshop_icon_fg_1797920153845"
+        android:drawable="@drawable/zelvo_icon_fg"
         android:gravity="center" />
 </layer-list>

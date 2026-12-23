@@ -305,7 +305,7 @@ fun PosScreen(
                         }
                         item(key = "chip_scan_mode") {
                             CleanPillChip(
-                                label = if (confirmScanMode) "Ask Qty" else "Fast +1",
+                                label = if (confirmScanMode) "Ask Qty" else "Tap +1",
                                 selected = confirmScanMode,
                                 onClick = onToggleConfirmScanMode,
                                 modifier = Modifier.testTag("pos_scan_mode_chip")
@@ -491,49 +491,73 @@ fun PosScreen(
             }
         }
 
-        // Sticky Bottom Checkout Bar
+        // Sticky Bottom Checkout Bar (calm muted hint when empty, vivid green CTA when active!)
+        val hasCartItems = cart.items.isNotEmpty()
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(12.dp),
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.primary,
-            border = BorderStroke(1.dp, HeroBlueTrack.copy(alpha = 0.35f)),
+            color = if (hasCartItems) ActionGreen else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, if (hasCartItems) ActionGreen else BorderHairline),
             onClick = { showCartSheet = true }
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .testTag("pos_open_cart_bar"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Default.ShoppingCart,
+                        contentDescription = null,
+                        tint = if (hasCartItems) Color(0xFF052E16) else InkSecondary
+                    )
                     Spacer(Modifier.width(10.dp))
-                    Column {
+                    if (hasCartItems) {
+                        Column {
+                            Text(
+                                text = "$lineItemCount ${if (lineItemCount == 1) "item" else "items"} in bill",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF052E16).copy(alpha = 0.8f)
+                            )
+                            Text(
+                                text = formatMoney(grandTotal, cur),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFeatureSettings = "tnum",
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = Color(0xFF052E16)
+                            )
+                        }
+                    } else {
                         Text(
-                            text = "${strings.cart} • $lineItemCount items",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                        )
-                        Text(
-                            text = formatMoney(grandTotal, cur),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontFeatureSettings = "tnum",
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimary
+                            text = "Tap any item to start a bill",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                            color = InkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Text(
-                    text = if (cart.items.isEmpty()) strings.cart else strings.checkout,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
+                if (hasCartItems) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFF052E16)
+                    ) {
+                        Text(
+                            text = "${strings.checkout} →",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ActionGreen,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
@@ -736,18 +760,27 @@ fun PosScreen(
     completedInvoice?.let { inv ->
         val matchedCustomer = customers.firstOrNull { it.id == inv.customerId }
         val custBal = matchedCustomer?.outstandingBalance
+        val logoBitmap = remember(shop.id, inv.id) {
+            com.example.hardware.LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+        }
         AlertDialog(
             onDismissRequest = { completedInvoice = null },
-            icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(36.dp)) },
+            icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = StatusSuccess, modifier = Modifier.size(34.dp)) },
             title = { Text(strings.saleComplete) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(inv.invoiceNumber, style = MaterialTheme.typography.titleMedium)
-                    SummaryRow(strings.total, formatMoney(inv.grandTotal, cur))
-                    SummaryRow(strings.paid, formatMoney(inv.paidAmount, cur))
-                    if (inv.changeAmount > 0) SummaryRow(strings.changeBalance, formatMoney(inv.changeAmount, cur), valueColor = StatusSuccess)
-                    if (inv.creditAmount > 0) SummaryRow(strings.dueCredit, formatMoney(inv.creditAmount, cur), valueColor = StatusDanger)
-                    Spacer(Modifier.height(10.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    com.example.ui.components.ReceiptPreviewCard(
+                        shop = shop,
+                        logoBitmap = logoBitmap,
+                        invoice = inv,
+                        customerBalance = custBal
+                    )
                     Button(
                         onClick = {
                             scope.launch {
@@ -772,33 +805,35 @@ fun PosScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(strings.printReceipt)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            com.example.hardware.LocalMediaHelper.shareReceiptViaWhatsApp(
-                                context,
-                                shop,
-                                inv,
-                                matchedCustomer?.phone
-                            ).onSuccess { onReceiptShared() }
-                                .onFailure { onNotify(it.localizedMessage ?: "WhatsApp not available") }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("receipt_whatsapp_button")
-                    ) {
-                        Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusSuccess)
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.sendWhatsApp)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            ReportExporter.exportInvoicePdf(context, shop, inv)
-                                .onSuccess { onReceiptShared() }
-                                .onFailure { onNotify(it.localizedMessage ?: "PDF failed") }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.sharePdf)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                com.example.hardware.LocalMediaHelper.shareReceiptViaWhatsApp(
+                                    context,
+                                    shop,
+                                    inv,
+                                    matchedCustomer?.phone
+                                ).onSuccess { onReceiptShared() }
+                                    .onFailure { onNotify(it.localizedMessage ?: "WhatsApp not available") }
+                            },
+                            modifier = Modifier.weight(1f).testTag("receipt_whatsapp_button")
+                        ) {
+                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusSuccess)
+                            Spacer(Modifier.width(4.dp))
+                            Text("WhatsApp")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                ReportExporter.exportInvoicePdf(context, shop, inv)
+                                    .onSuccess { onReceiptShared() }
+                                    .onFailure { onNotify(it.localizedMessage ?: "PDF failed") }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("PDF")
+                        }
                     }
                 }
             },
@@ -1306,7 +1341,8 @@ private fun UnifiedBillingSheet(
                         }
                     }
 
-                    // 7. Live Change / Due Readout Banner
+                    // 7. Live Change / Due / Ready Readout Banner
+                    val isExact = creditDue <= 0.01 && change <= 0.01
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -1320,18 +1356,24 @@ private fun UnifiedBillingSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (creditDue > 0.01) strings.dueCredit else strings.changeBalance,
+                                text = when {
+                                    creditDue > 0.01 -> strings.dueCredit
+                                    isExact -> "✓ Exact amount — ready!"
+                                    else -> strings.changeBalance
+                                },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (creditDue > 0.01) StatusDanger else StatusSuccess
                             )
-                            Text(
-                                text = formatMoney(if (creditDue > 0.01) creditDue else change, currency),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = if (creditDue > 0.01) StatusDanger else StatusSuccess
-                            )
+                            if (!isExact) {
+                                Text(
+                                    text = formatMoney(if (creditDue > 0.01) creditDue else change, currency),
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (creditDue > 0.01) StatusDanger else StatusSuccess
+                                )
+                            }
                         }
                     }
                 }

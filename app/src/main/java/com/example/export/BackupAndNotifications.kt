@@ -45,7 +45,7 @@ object ShopBackupHelper {
         shifts: List<Shift>
     ): Result<Unit> = runCatching {
         val root = JSONObject().apply {
-            put("app", "SmartShop POS")
+            put("app", "ZELVO")
             put("exportedAt", System.currentTimeMillis())
             put("shop", JSONObject().apply {
                 put("name", shop.name)
@@ -101,7 +101,7 @@ object ShopBackupHelper {
             put("expensesCount", expenses.size)
             put("shiftsCount", shifts.size)
         }
-        val safeName = shop.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "smartshop" }
+        val safeName = shop.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "zelvo" }
         val file = File(context.cacheDir, "backup_${safeName}_${System.currentTimeMillis()}.json")
         file.writeText(root.toString())
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

@@ -16,6 +16,8 @@ import java.io.FileOutputStream
 object LocalMediaHelper {
     private const val LOGO_DIR = "shop_logos"
     private const val PRODUCT_IMG_DIR = "product_photos"
+    const val DEFAULT_RECEIPT_FOOTER = "Thank you! Come again.\nස්තූතියි! නැවත එන්න!"
+    const val SYSTEM_BRANDING_LINE = "System by ZELVO"
 
     private fun logoFile(context: Context, shopId: String): File {
         val dir = File(context.filesDir, LOGO_DIR).apply { mkdirs() }
@@ -26,7 +28,7 @@ object LocalMediaHelper {
     fun saveShopLogo(context: Context, shopId: String, sourceUri: Uri): Result<String> = runCatching {
         val raw = context.contentResolver.openInputStream(sourceUri)?.use { BitmapFactory.decodeStream(it) }
             ?: error("Could not read selected image.")
-        val scaled = scaleBitmapDown(raw, maxWidth = 220, maxHeight = 140)
+        val scaled = scaleBitmapDown(raw, maxWidth = 320, maxHeight = 180)
         val target = logoFile(context, shopId)
         FileOutputStream(target).use { out ->
             scaled.compress(Bitmap.CompressFormat.PNG, 90, out)
@@ -66,6 +68,29 @@ object LocalMediaHelper {
         target.absolutePath
     }
 
+    private val productThumbCache = android.util.LruCache<String, Bitmap>(48)
+
+    fun loadProductPhotoBitmap(path: String): Bitmap? {
+        if (path.isBlank()) return null
+        productThumbCache.get(path)?.let { if (!it.isRecycled) return it }
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0L) return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 260 || bounds.outHeight / sample > 260) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(file.absolutePath, opts)?.also { bmp ->
+                productThumbCache.put(path, bmp)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun scaleBitmapDown(src: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
         val w = src.width
         val h = src.height
@@ -79,7 +104,10 @@ object LocalMediaHelper {
     fun formatReceiptText(shop: Shop, invoice: Invoice): String {
         val cur = shop.currency
         val sb = StringBuilder()
-        sb.appendLine("*${shop.name.ifBlank { "SmartShop POS" }}*")
+        sb.appendLine("*${shop.name.ifBlank { "ZELVO" }}*")
+        if (shop.receiptHeader.isNotBlank() && shop.receiptHeader.trim() != shop.name.trim()) {
+            sb.appendLine(shop.receiptHeader.trim())
+        }
         if (shop.address.isNotBlank()) sb.appendLine(shop.address)
         if (shop.phone.isNotBlank()) sb.appendLine("Tel: ${shop.phone}")
         sb.appendLine("━━━━━━━━━━━━━━")
@@ -89,7 +117,7 @@ object LocalMediaHelper {
         sb.appendLine("──────────────")
         invoice.parsedItems().forEach { item ->
             val q = UnitUtils.formatQtyClean(item.qty)
-            sb.appendLine("${item.name}")
+            sb.appendLine(item.name)
             sb.appendLine("  $q ${item.unit} × ${formatMoney(item.unitPrice, cur)} = ${formatMoney(item.total, cur)}")
         }
         sb.appendLine("──────────────")
@@ -104,7 +132,9 @@ object LocalMediaHelper {
         if (invoice.changeAmount > 0.0) sb.appendLine("Change: ${formatMoney(invoice.changeAmount, cur)}")
         if (invoice.creditAmount > 0.0) sb.appendLine("Credit Due: ${formatMoney(invoice.creditAmount, cur)}")
         sb.appendLine("━━━━━━━━━━━━━━")
-        if (shop.receiptFooter.isNotBlank()) sb.append(shop.receiptFooter)
+        val footerText = shop.receiptFooter.trim().ifBlank { DEFAULT_RECEIPT_FOOTER }
+        sb.appendLine(footerText)
+        sb.append("_${SYSTEM_BRANDING_LINE}_")
         return sb.toString()
     }
 

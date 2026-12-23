@@ -78,12 +78,21 @@ import com.example.localization.AppLanguage
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.CleanCard
 import com.example.ui.components.StatusPill
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BrandTeal
 import com.example.ui.theme.BrandTealContainer
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.StatusDanger
+import com.example.ui.theme.StatusDangerBg
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusSuccessBg
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningBg
 import com.example.ui.viewmodel.StaffPermissions
 
 enum class MoreRoute {
@@ -320,93 +329,236 @@ fun MoreScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background),
-                    contentPadding = PaddingValues(bottom = 28.dp)
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(horizontal = 20.dp, vertical = 16.dp)
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = strings.navMore,
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                 color = InkPrimary
                             )
-                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "${shop.name} • ${permissions.role.label}",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = InkSecondary
                             )
                         }
-                        HorizontalDivider(color = BorderHairline)
                     }
 
-                    // Primary Sales & Billing Group
-                    item { MoreCleanRow(Icons.Default.Receipt, strings.bills, "hub_invoices") { onNavigate(MoreRoute.INVOICES) } }
-                    item { MoreCleanRow(Icons.Default.AssignmentReturn, strings.salesReturn, "hub_sales_return") { onNavigate(MoreRoute.SALES_RETURN) } }
-                    item { MoreCleanRow(Icons.Default.RequestQuote, strings.creditNotes, "hub_credit_notes") { onNavigate(MoreRoute.CREDIT_NOTES) } }
+                    // Friendly 2x2 Everyday Shortcuts (the 4 things shopkeepers tap most!)
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MoreQuickTile(
+                                    icon = Icons.Default.Receipt,
+                                    label = strings.bills,
+                                    tint = BrandTeal,
+                                    bgTint = BrandTealContainer,
+                                    tag = "hub_invoices",
+                                    modifier = Modifier.weight(1f)
+                                ) { onNavigate(MoreRoute.INVOICES) }
+                                MoreQuickTile(
+                                    icon = Icons.Default.People,
+                                    label = strings.customers,
+                                    tint = StatusSuccess,
+                                    bgTint = StatusSuccessBg,
+                                    tag = "hub_customers",
+                                    modifier = Modifier.weight(1f)
+                                ) { onNavigate(MoreRoute.CUSTOMERS) }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MoreQuickTile(
+                                    icon = Icons.Default.MoneyOff,
+                                    label = strings.expenses,
+                                    tint = StatusWarning,
+                                    bgTint = StatusWarningBg,
+                                    tag = "hub_expenses",
+                                    modifier = Modifier.weight(1f)
+                                ) { onNavigate(MoreRoute.EXPENSES) }
+                                MoreQuickTile(
+                                    icon = Icons.Default.LocalShipping,
+                                    label = strings.suppliers,
+                                    tint = BrandTeal,
+                                    bgTint = BrandTealContainer,
+                                    tag = "hub_suppliers",
+                                    modifier = Modifier.weight(1f)
+                                ) { onNavigate(MoreRoute.SUPPLIERS) }
+                            }
+                        }
+                    }
 
-                    // Purchases and expenses
-                    item { MoreSectionHeading(strings.purchasesExpensesSection) }
-                    item { MoreCleanRow(Icons.Default.AddShoppingCart, strings.newPurchase, "hub_new_purchase") { onNavigate(MoreRoute.NEW_PURCHASE) } }
-                    item { MoreCleanRow(Icons.Default.ReceiptLong, strings.purchaseBill, "hub_purchase_bill") { onNavigate(MoreRoute.PURCHASE_BILLS) } }
-                    item { MoreCleanRow(Icons.Default.PostAdd, strings.addExpense, "hub_add_expense") { onNavigate(MoreRoute.ADD_EXPENSE) } }
-                    item { MoreCleanRow(Icons.Default.MoneyOff, strings.expenses, "hub_expenses") { onNavigate(MoreRoute.EXPENSES) } }
+                    // Quick Add / Stock actions
+                    item {
+                        MoreSectionHeading("Quick Actions")
+                        CleanCard(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                MoreCleanRow(Icons.Default.AddCircleOutline, strings.addItem, "hub_add_item", iconTint = StatusSuccess, iconBg = StatusSuccessBg) {
+                                    onOpenAddItem()
+                                }
+                                MoreCleanRow(Icons.Default.Inventory2, strings.updateStock, "hub_update_stock", iconTint = BrandTeal, iconBg = BrandTealContainer) {
+                                    onNavigate(MoreRoute.UPDATE_STOCK)
+                                }
+                                MoreCleanRow(Icons.Default.PostAdd, strings.addExpense, "hub_add_expense", iconTint = StatusWarning, iconBg = StatusWarningBg) {
+                                    onNavigate(MoreRoute.ADD_EXPENSE)
+                                }
+                                MoreCleanRow(Icons.Default.AddShoppingCart, strings.newPurchase, "hub_new_purchase", showDivider = false, iconTint = BrandTeal, iconBg = BrandTealContainer) {
+                                    onNavigate(MoreRoute.NEW_PURCHASE)
+                                }
+                            }
+                        }
+                    }
 
-                    // People
-                    item { MoreSectionHeading(strings.peopleSection) }
-                    item { MoreCleanRow(Icons.Default.People, strings.customers, "hub_customers") { onNavigate(MoreRoute.CUSTOMERS) } }
-                    item { MoreCleanRow(Icons.Default.LocalShipping, strings.suppliers, "hub_suppliers") { onNavigate(MoreRoute.SUPPLIERS) } }
+                    // Returns & Purchases
+                    item {
+                        MoreSectionHeading(strings.purchasesExpensesSection)
+                        CleanCard(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                MoreCleanRow(Icons.Default.ReceiptLong, strings.purchaseBill, "hub_purchase_bill") {
+                                    onNavigate(MoreRoute.PURCHASE_BILLS)
+                                }
+                                MoreCleanRow(Icons.Default.AssignmentReturn, strings.salesReturn, "hub_sales_return", iconTint = StatusDanger, iconBg = StatusDangerBg) {
+                                    onNavigate(MoreRoute.SALES_RETURN)
+                                }
+                                MoreCleanRow(Icons.Default.RequestQuote, strings.creditNotes, "hub_credit_notes", showDivider = false) {
+                                    onNavigate(MoreRoute.CREDIT_NOTES)
+                                }
+                            }
+                        }
+                    }
 
                     // Shop & System
-                    item { MoreSectionHeading(strings.shopSystemSection) }
-                    item { MoreCleanRow(Icons.Default.PointOfSale, strings.shiftsAndDrawer, "hub_shifts", trailingText = if (openShift != null) "Open" else null) { onNavigate(MoreRoute.SHIFTS) } }
-                    item { MoreCleanRow(Icons.Default.Print, strings.printerSetup, "hub_printer") { onNavigate(MoreRoute.PRINTER) } }
-                    item { MoreCleanRow(Icons.Default.Group, strings.staffAndRoles, "hub_staff") { onNavigate(MoreRoute.STAFF) } }
-                    if (permissions.canViewReports) {
-                        item { MoreCleanRow(Icons.Default.Assessment, strings.reports, "hub_reports") { onNavigate(MoreRoute.REPORTS) } }
-                    }
-                    if (isSuperAdmin) {
-                        item { MoreCleanRow(Icons.Default.AdminPanelSettings, strings.superAdminPanel, "hub_admin") { onNavigate(MoreRoute.SUPER_ADMIN) } }
+                    item {
+                        MoreSectionHeading(strings.shopSystemSection)
+                        CleanCard(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                MoreCleanRow(Icons.Default.PointOfSale, strings.shiftsAndDrawer, "hub_shifts", trailingText = if (openShift != null) "Open" else null, iconTint = if (openShift != null) StatusSuccess else BrandTeal, iconBg = if (openShift != null) StatusSuccessBg else BrandTealContainer) {
+                                    onNavigate(MoreRoute.SHIFTS)
+                                }
+                                MoreCleanRow(Icons.Default.Print, strings.printerSetup, "hub_printer") {
+                                    onNavigate(MoreRoute.PRINTER)
+                                }
+                                MoreCleanRow(Icons.Default.Group, strings.staffAndRoles, "hub_staff") {
+                                    onNavigate(MoreRoute.STAFF)
+                                }
+                                if (permissions.canViewReports) {
+                                    MoreCleanRow(Icons.Default.Assessment, strings.reports, "hub_reports") {
+                                        onNavigate(MoreRoute.REPORTS)
+                                    }
+                                }
+                                if (isSuperAdmin) {
+                                    MoreCleanRow(Icons.Default.AdminPanelSettings, strings.superAdminPanel, "hub_admin", iconTint = StatusWarning, iconBg = StatusWarningBg) {
+                                        onNavigate(MoreRoute.SUPER_ADMIN)
+                                    }
+                                }
+                                MoreCleanRow(Icons.Default.Settings, strings.settingsLabel, "hub_settings") {
+                                    onNavigate(MoreRoute.SETTINGS)
+                                }
+                                MoreCleanRow(
+                                    icon = Icons.Default.WorkspacePremium,
+                                    title = strings.unlockPro,
+                                    tag = "hub_pro_plan",
+                                    trailingText = shop.subscriptionStatus,
+                                    iconTint = StatusWarning,
+                                    iconBg = StatusWarningBg,
+                                    showDivider = false
+                                ) { showPlanDialog = true }
+                            }
+                        }
                     }
 
-                    // App Section (matching Bille layout + WhatsApp Support 0783180598)
-                    item { MoreSectionHeading(strings.appSection) }
+                    // Warm, one-tap WhatsApp Help & Support card
                     item {
-                        MoreCleanRow(
-                            icon = Icons.Default.WorkspacePremium,
-                            title = strings.unlockPro,
-                            tag = "hub_pro_plan",
-                            trailingText = shop.subscriptionStatus
-                        ) { showPlanDialog = true }
-                    }
-                    item {
-                        MoreCleanRow(Icons.Default.AddCircleOutline, strings.addItem, "hub_add_item") {
-                            onOpenAddItem()
-                        }
-                    }
-                    item {
-                        MoreCleanRow(Icons.Default.Inventory2, strings.updateStock, "hub_update_stock") {
-                            onNavigate(MoreRoute.UPDATE_STOCK)
-                        }
-                    }
-                    item {
-                        MoreCleanRow(Icons.Default.Settings, strings.settingsLabel, "hub_settings") {
-                            onNavigate(MoreRoute.SETTINGS)
-                        }
-                    }
-                    item {
-                        MoreCleanRow(
-                            icon = Icons.Default.SupportAgent,
-                            title = strings.helpSupport,
-                            tag = "hub_help_support",
-                            trailingText = "WhatsApp"
+                        Surface(
+                            onClick = {
+                                openWhatsAppSupport(context, shop.name).onFailure {
+                                    onNotify("Could not open WhatsApp. Contact: $SUPPORT_WHATSAPP_LOCAL")
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = StatusSuccessBg,
+                            border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("hub_help_support")
                         ) {
-                            openWhatsAppSupport(context, shop.name).onFailure {
-                                onNotify("Could not open WhatsApp. Contact: $SUPPORT_WHATSAPP_LOCAL")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .background(StatusSuccess.copy(alpha = 0.2f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SupportAgent,
+                                        contentDescription = strings.helpSupport,
+                                        tint = StatusSuccess,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.helpSupport,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = InkPrimary
+                                    )
+                                    Text(
+                                        text = "WhatsApp • $SUPPORT_WHATSAPP_LOCAL",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = StatusSuccess
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = StatusSuccess
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onSwitchShop,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.switchShop, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("more_sign_out_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = StatusDanger, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.signOut, color = StatusDanger, maxLines = 1)
                             }
                         }
                     }
@@ -414,38 +566,10 @@ fun MoreScreen(
                     item {
                         Text(
                             text = "Version ${com.example.BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = InkSecondary,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                         )
-                    }
-
-                    item {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onSwitchShop,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.switchShop)
-                            }
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("more_sign_out_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = StatusDanger, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.signOut, color = StatusDanger)
-                            }
-                        }
                     }
                 }
             }
@@ -459,7 +583,7 @@ fun MoreScreen(
                 openWhatsAppSupport(
                     context,
                     shop.name,
-                    "Hello SmartShop Support! I'd like to upgrade/activate Pro for my shop: ${shop.name}"
+                    "Hello ZELVO Support! I'd like to upgrade/activate Pro for my shop: ${shop.name}"
                 ).onFailure {
                     onNotify("Could not open WhatsApp. Contact: $SUPPORT_WHATSAPP_LOCAL")
                 }
@@ -469,14 +593,62 @@ fun MoreScreen(
 }
 
 @Composable
+private fun MoreQuickTile(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    bgTint: Color,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, BorderHairline),
+        modifier = modifier
+            .heightIn(min = 64.dp)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(bgTint, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun MoreSectionHeading(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = BrandTeal,
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+        color = InkSecondary,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp)
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp)
     )
 }
 
@@ -486,40 +658,53 @@ private fun MoreCleanRow(
     title: String,
     tag: String,
     trailingText: String? = null,
+    iconTint: Color = BrandTeal,
+    iconBg: Color = BrandTealContainer,
+    showDivider: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surface,
+        color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 54.dp)
             .testTag(tag)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = InkPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(18.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(iconBg, RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (trailingText != null) {
                     StatusPill(
                         text = trailingText,
-                        textColor = BrandTeal,
-                        backgroundColor = BrandTealContainer
+                        textColor = iconTint,
+                        backgroundColor = iconBg
                     )
                     Spacer(Modifier.width(6.dp))
                 }
@@ -530,10 +715,12 @@ private fun MoreCleanRow(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            HorizontalDivider(
-                color = BorderHairline,
-                modifier = Modifier.padding(start = 60.dp, end = 16.dp)
-            )
+            if (showDivider) {
+                HorizontalDivider(
+                    color = BorderHairline,
+                    modifier = Modifier.padding(start = 62.dp, end = 12.dp)
+                )
+            }
         }
     }
 }

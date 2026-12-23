@@ -1,5 +1,5 @@
 {
-  "name": "SmartShop POS",
+  "name": "ZELVO",
   "description": "Multi-shop POS and inventory management with barcode scanning, ESC/POS thermal printing, credit ledgers, reports, offline sync, and English/Sinhala support.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

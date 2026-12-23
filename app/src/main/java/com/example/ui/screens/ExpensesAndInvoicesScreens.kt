@@ -13,10 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -252,6 +255,7 @@ fun InvoicesScreen(
     val scope = rememberCoroutineScope()
     val cur = shop.currency
     var actionTarget by remember { mutableStateOf<Pair<Invoice, Boolean>?>(null) }
+    var previewInvoice by remember { mutableStateOf<Invoice?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         SubScreenHeader(strings.invoices, onBack)
@@ -275,7 +279,7 @@ fun InvoicesScreen(
                         else -> StatusDangerBg
                     }
                     val canMutate = status != InvoiceStatus.RETURNED && status != InvoiceStatus.CANCELLED
-                    CleanCard {
+                    CleanCard(onClick = { previewInvoice = inv }) {
                         Column(Modifier.padding(14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -360,6 +364,79 @@ fun InvoicesScreen(
                 }
             }
         }
+    }
+
+    previewInvoice?.let { inv ->
+        val matchedCustomer = customers.firstOrNull { it.id == inv.customerId }
+        val logoBitmap = remember(shop.id, inv.id) {
+            com.example.hardware.LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+        }
+        AlertDialog(
+            onDismissRequest = { previewInvoice = null },
+            title = { Text(inv.invoiceNumber) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    com.example.ui.components.ReceiptPreviewCard(
+                        shop = shop,
+                        logoBitmap = logoBitmap,
+                        invoice = inv,
+                        customerBalance = matchedCustomer?.outstandingBalance
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val logo = com.example.hardware.LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+                                    val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, matchedCustomer?.outstandingBalance, logo)
+                                    EscPosPrinter.sendRawBytes(
+                                        context, PrinterType.safeValueOf(shop.printerType),
+                                        shop.printerAddress, shop.printerPort.toInt(), bytes
+                                    ).onSuccess { onNotify("Reprinted ${inv.invoiceNumber}") }
+                                        .onFailure { onNotify(it.localizedMessage ?: "Print failed") }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.print)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                ReportExporter.exportInvoicePdf(context, shop, inv)
+                                    .onFailure { onNotify(it.localizedMessage ?: "PDF failed") }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("PDF")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            com.example.hardware.LocalMediaHelper.shareReceiptViaWhatsApp(
+                                context, shop, inv, matchedCustomer?.phone
+                            ).onFailure { onNotify(it.localizedMessage ?: "WhatsApp not available") }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusSuccess)
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.sendWhatsApp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { previewInvoice = null }) { Text(strings.close) }
+            }
+        )
     }
 
     actionTarget?.let { (inv, asReturn) ->

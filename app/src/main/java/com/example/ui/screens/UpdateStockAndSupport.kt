@@ -79,7 +79,7 @@ fun openWhatsAppSupport(
     shopName: String,
     customMessage: String? = null
 ): Result<Unit> {
-    val text = customMessage ?: "Hello SmartShop POS Support! I need help with my shop: $shopName (v${BuildConfig.VERSION_NAME})"
+    val text = customMessage ?: "Hello ZELVO Support! I need help with my shop: $shopName (v${BuildConfig.VERSION_NAME})"
     val encoded = Uri.encode(text)
     val uri = Uri.parse("https://wa.me/$SUPPORT_WHATSAPP_INTL?text=$encoded")
 
@@ -340,7 +340,7 @@ fun SubscriptionPlanDialog(
                 modifier = Modifier.size(32.dp)
             )
         },
-        title = { Text("SmartShop ${shop.subscriptionPlan}") },
+        title = { Text("ZELVO ${shop.subscriptionPlan}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

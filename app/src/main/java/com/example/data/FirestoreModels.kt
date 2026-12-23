@@ -121,7 +121,7 @@ data class Shop(
     val currency: String = "LKR",
     val taxRate: Double = 0.0,
     val receiptHeader: String = "",
-    val receiptFooter: String = "Thank you! Come again.",
+    val receiptFooter: String = "Thank you! Come again.\nස්තූතියි! නැවත එන්න!",
     val paperWidthMm: Long = 58L,
     val autoPrint: Boolean = false,
     val printerType: String = PrinterType.NONE.name,

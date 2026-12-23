@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SmartShop POS"
+rootProject.name = "ZELVO"
 
 include(":app")

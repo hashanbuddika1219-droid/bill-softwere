@@ -23,9 +23,8 @@
 -dontwarn com.google.mlkit.**
 -dontwarn androidx.camera.**
 
-# Keep ZXing & Coil
+# Keep ZXing
 -dontwarn com.google.zxing.**
--dontwarn coil.**
 
 # Keep BuildConfig
 -keep class com.example.BuildConfig { *; }

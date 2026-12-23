@@ -243,33 +243,59 @@ fun DashboardScreen(
             )
         }
 
-        // Primary Emerald "+ New sale" CTA Button
+        // Primary Emerald "+ New sale" & quick Scan button side-by-side
         item {
-            Button(
-                onClick = onOpenPos,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("quick_new_bill_button"),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ActionGreen,
-                    contentColor = Color(0xFF052E16)
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = strings.newSale,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    maxLines = 1
-                )
+                Button(
+                    onClick = onOpenPos,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("quick_new_bill_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ActionGreen,
+                        contentColor = Color(0xFF052E16)
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.newSale,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        maxLines = 1
+                    )
+                }
+                Button(
+                    onClick = onOpenScanner,
+                    modifier = Modifier
+                        .height(54.dp)
+                        .testTag("quick_scan_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanItem, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Scan",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                }
             }
         }
 
-        // "Get started" Checklist Card
-        if (!hideGetStarted) {
+        // "Get started" Checklist Card (auto-hides once all steps are complete!)
+        if (!hideGetStarted && completedStepsCount < checklistSteps.size) {
             item(key = "get_started_card") {
                 GetStartedChecklistCard(
                     steps = checklistSteps,
@@ -357,18 +383,12 @@ fun DashboardScreen(
             }
         }
 
-        // Quick Actions Strip (including direct Reports shortcut)
+        // Quick Actions Strip (clean 4 shortcuts with distinct meaning)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                QuickActionTile(
-                    icon = Icons.Default.QrCodeScanner,
-                    label = strings.scanItem,
-                    onClick = onOpenScanner,
-                    modifier = Modifier.weight(1f).testTag("quick_scan_button")
-                )
                 QuickActionTile(
                     icon = Icons.Default.AddBox,
                     label = "Items",
@@ -379,6 +399,12 @@ fun DashboardScreen(
                     icon = Icons.Default.MoneyOff,
                     label = "Expense",
                     onClick = onOpenExpenses,
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionTile(
+                    icon = Icons.Default.ReceiptLong,
+                    label = "Shift",
+                    onClick = onOpenShifts,
                     modifier = Modifier.weight(1f)
                 )
                 QuickActionTile(
@@ -687,7 +713,11 @@ private fun HeroSalesProfitCard(
                                 color = Color.White.copy(alpha = 0.18f)
                             ) {
                                 Text(
-                                    text = if (isProfit) "EXP ${formatMoney(metrics.todayExpenses, currency)}" else "${metrics.todayBillCount} $billWord",
+                                    text = if (isProfit) {
+                                        if (metrics.todayExpenses > 0) "EXP ${formatMoney(metrics.todayExpenses, currency)}" else "NO EXP"
+                                    } else {
+                                        "${metrics.todayBillCount} $billWord"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontFeatureSettings = "tnum"

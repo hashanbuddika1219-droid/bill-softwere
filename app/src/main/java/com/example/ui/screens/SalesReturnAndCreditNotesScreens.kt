@@ -599,7 +599,8 @@ fun CreditNotesScreen(
                                     onClick = {
                                         val custBal = customers.firstOrNull { it.id == inv.customerId }?.outstandingBalance
                                         scope.launch {
-                                            val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, custBal)
+                                            val logo = com.example.hardware.LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+                                            val bytes = EscPosPrinter.buildInvoiceBytes(shop, inv, custBal, logo)
                                             EscPosPrinter.sendRawBytes(
                                                 context,
                                                 PrinterType.safeValueOf(shop.printerType),

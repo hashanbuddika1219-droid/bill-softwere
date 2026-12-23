@@ -193,7 +193,7 @@ class SmartShopRepository(
                 "currency" to currency.trim().ifBlank { "LKR" }.take(12),
                 "taxRate" to 0.0,
                 "receiptHeader" to cleanName,
-                "receiptFooter" to "Thank you for shopping with us!",
+                "receiptFooter" to "Thank you! Come again.\nස්තූතියි! නැවත එන්න!",
                 "paperWidthMm" to 58L,
                 "autoPrint" to false,
                 "printerType" to PrinterType.NONE.name,

@@ -77,6 +77,7 @@ import com.example.hardware.PairedPrinterDevice
 import com.example.localization.AppLanguage
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.CleanCard
+import com.example.ui.components.ReceiptPreviewCard
 import com.example.ui.theme.BrandTeal
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.StatusDanger
@@ -455,7 +456,23 @@ fun ShopSettingsScreen(
     var currency by remember(shop.currency) { mutableStateOf(shop.currency) }
     var taxRate by remember(shop.taxRate) { mutableStateOf(shop.taxRate.toString()) }
     var header by remember(shop.receiptHeader) { mutableStateOf(shop.receiptHeader) }
-    var footer by remember(shop.receiptFooter) { mutableStateOf(shop.receiptFooter) }
+    var footer by remember(shop.receiptFooter) {
+        mutableStateOf(shop.receiptFooter.ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER })
+    }
+    var logoBitmap by remember(shop.id) { mutableStateOf<Bitmap?>(LocalMediaHelper.loadShopLogoBitmap(context, shop.id)) }
+
+    val settingsLogoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            LocalMediaHelper.saveShopLogo(context, shop.id, uri)
+                .onSuccess {
+                    logoBitmap = LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+                    onNotify("Shop logo updated on all bills")
+                }
+                .onFailure { onNotify(it.localizedMessage ?: "Could not save logo") }
+        }
+    }
 
     val backupRestoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -508,7 +525,47 @@ fun ShopSettingsScreen(
             item {
                 CleanCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Shop Profile & Receipt", style = MaterialTheme.typography.titleMedium)
+                        Text("Shop Profile & Bill Design", style = MaterialTheme.typography.titleMedium)
+
+                        Text(strings.shopLogo, style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val currentLogo = logoBitmap
+                            if (currentLogo != null && !currentLogo.isRecycled) {
+                                Image(
+                                    bitmap = currentLogo.asImageBitmap(),
+                                    contentDescription = strings.shopLogo,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(10.dp))
+                                        .padding(4.dp)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { settingsLogoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                modifier = Modifier.weight(1f).testTag("settings_pick_logo_button")
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (currentLogo == null) "Upload Shop Logo" else "Change Logo")
+                            }
+                            if (currentLogo != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        LocalMediaHelper.deleteShopLogo(context, shop.id)
+                                        logoBitmap = null
+                                        onNotify("Shop logo removed")
+                                    }
+                                ) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = StatusDanger)
+                                }
+                            }
+                        }
+
                         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.shopName) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(strings.address) }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -516,8 +573,46 @@ fun ShopSettingsScreen(
                             OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase().take(6) }, label = { Text(strings.currency) }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(value = taxRate, onValueChange = { taxRate = it }, label = { Text("${strings.tax} %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                         }
-                        OutlinedTextField(value = header, onValueChange = { header = it }, label = { Text("Receipt Header") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = footer, onValueChange = { footer = it }, label = { Text("Receipt Footer") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = header, onValueChange = { header = it }, label = { Text("Receipt Header / Tagline") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(
+                            value = footer,
+                            onValueChange = { footer = it },
+                            label = { Text("Receipt Footer (Thank You Message)") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = footer.trim() == LocalMediaHelper.DEFAULT_RECEIPT_FOOTER,
+                                onClick = { footer = LocalMediaHelper.DEFAULT_RECEIPT_FOOTER },
+                                label = { Text("EN + සිංහල") }
+                            )
+                            FilterChip(
+                                selected = footer.trim() == "Thank you! Come again.",
+                                onClick = { footer = "Thank you! Come again." },
+                                label = { Text("English") }
+                            )
+                            FilterChip(
+                                selected = footer.trim() == "ස්තූතියි! නැවත එන්න!",
+                                onClick = { footer = "ස්තූතියි! නැවත එන්න!" },
+                                label = { Text("සිංහල") }
+                            )
+                        }
+
+                        Spacer(Modifier.height(2.dp))
+                        Text("Live Bill Preview", style = MaterialTheme.typography.labelLarge)
+                        ReceiptPreviewCard(
+                            shop = shop.copy(
+                                name = name.trim().ifBlank { shop.name },
+                                address = address.trim(),
+                                phone = phone.trim(),
+                                currency = currency.trim().ifBlank { "LKR" },
+                                receiptHeader = header.trim(),
+                                receiptFooter = footer.trim()
+                            ),
+                            logoBitmap = logoBitmap
+                        )
+
                         Button(
                             onClick = {
                                 onSave(
@@ -528,7 +623,7 @@ fun ShopSettingsScreen(
                                         "currency" to currency.trim().ifBlank { "LKR" },
                                         "taxRate" to (taxRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
                                         "receiptHeader" to header.trim(),
-                                        "receiptFooter" to footer.trim()
+                                        "receiptFooter" to footer.trim().ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER }
                                     )
                                 )
                             },

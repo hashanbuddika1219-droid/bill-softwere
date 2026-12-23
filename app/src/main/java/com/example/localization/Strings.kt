@@ -225,7 +225,7 @@ data class AppStrings(
 )
 
 val EnglishStrings = AppStrings(
-    appName = "SmartShop POS",
+    appName = "ZELVO",
     signInTitle = "Run your entire shop from your phone",
     signInSubtitle = "Fast barcode billing, real thermal receipt printing, stock alerts, credit ledgers, and offline sync.",
     signInWithGoogle = "Sign in with Google",
@@ -258,7 +258,7 @@ val EnglishStrings = AppStrings(
     offlineSynced = "Synced",
     switchShop = "Switch Shop",
     signOut = "Sign Out",
-    setupShopTitle = "SmartShop Workspaces",
+    setupShopTitle = "ZELVO Workspaces",
     createShop = "Register New Shop",
     shopName = "Shop Name",
     businessType = "Business Type",
@@ -410,7 +410,7 @@ val EnglishStrings = AppStrings(
     peopleSection = "People",
     shopSystemSection = "Shop & system",
     appSection = "App",
-    unlockPro = "Unlock SmartShop Pro",
+    unlockPro = "Unlock ZELVO Pro",
     addItem = "Add Item",
     updateStock = "Update stock",
     settingsLabel = "Settings",
@@ -428,7 +428,7 @@ val EnglishStrings = AppStrings(
 )
 
 val SinhalaStrings = AppStrings(
-    appName = "SmartShop POS",
+    appName = "ZELVO",
     signInTitle = "ඔබේ මුළු ව්‍යාපාරයම දුරකථනයෙන් කළමනාකරණය කරන්න",
     signInSubtitle = "වේගවත් බාර්කෝඩ් බිල්පත්, තර්මල් ප්‍රින්ටින්, තොග අනතුරු ඇඟවීම්, ණය ලේජර් සහ ඔෆ්ලයින් සින්ක්.",
     signInWithGoogle = "Google සමඟ පිවිසෙන්න",
@@ -461,7 +461,7 @@ val SinhalaStrings = AppStrings(
     offlineSynced = "සින්ක් විය",
     switchShop = "වෙළඳසැල මාරු කරන්න",
     signOut = "ඉවත් වන්න",
-    setupShopTitle = "SmartShop වෙළඳසැල්",
+    setupShopTitle = "ZELVO වෙළඳසැල්",
     createShop = "නව වෙළඳසැලක් ලියාපදිංචි කරන්න",
     shopName = "වෙළඳසැලේ නම",
     businessType = "ව්‍යාපාර වර්ගය",
@@ -613,7 +613,7 @@ val SinhalaStrings = AppStrings(
     peopleSection = "පුද්ගලයින්",
     shopSystemSection = "වෙළඳසැල සහ පද්ධතිය",
     appSection = "යෙදුම",
-    unlockPro = "SmartShop Pro ගන්න",
+    unlockPro = "ZELVO Pro ගන්න",
     addItem = "භාණ්ඩයක් එක් කරන්න",
     updateStock = "තොග යාවත්කාලීන",
     settingsLabel = "සැකසුම්",

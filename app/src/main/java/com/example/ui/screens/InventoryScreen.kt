@@ -47,7 +47,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +73,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import android.graphics.Bitmap
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -82,7 +87,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
 import com.example.data.PrinterType
 import com.example.data.Product
 import com.example.data.Shop
@@ -90,7 +94,11 @@ import com.example.data.StockMovement
 import com.example.export.ReportExporter
 import com.example.hardware.BarcodeGenerator
 import com.example.hardware.EscPosPrinter
+import com.example.hardware.LocalMediaHelper
+import com.example.hardware.ProductBarcodeLookup
 import com.example.localization.LocalAppStrings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.components.CleanCard
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.StatusPill
@@ -337,23 +345,11 @@ fun InventoryScreen(
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (p.imageUri.isNotBlank()) {
-                                            AsyncImage(
-                                                model = p.imageUri,
-                                                contentDescription = p.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(46.dp)
-                                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Default.Inventory2, contentDescription = null, tint = InkSecondary, modifier = Modifier.size(22.dp))
-                                            }
-                                        }
+                                        LocalProductThumb(
+                                            path = p.imageUri,
+                                            contentDescription = p.name,
+                                            modifier = Modifier.size(46.dp)
+                                        )
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
@@ -453,22 +449,22 @@ fun InventoryScreen(
             }
         }
 
-        FloatingActionButton(
+        ExtendedFloatingActionButton(
             onClick = {
                 editorProduct = null
                 editorInitialBarcode = ""
                 editorResetKey++
                 showEditor = true
             },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+            text = { Text("Add Item", fontWeight = FontWeight.Bold) },
+            containerColor = com.example.ui.theme.ActionGreen,
+            contentColor = Color(0xFF052E16),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
                 .testTag("add_product_fab")
-        ) {
-            Icon(Icons.Default.Add, contentDescription = strings.addProduct)
-        }
+        )
     }
 
     if (showEditor) {
@@ -615,6 +611,44 @@ private fun formatCleanNum(value: Double?): String {
 }
 
 @Composable
+private fun LocalProductThumb(
+    path: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    var bmp by remember(path) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(path) {
+        bmp = if (path.isBlank()) null else withContext(Dispatchers.IO) {
+            LocalMediaHelper.loadProductPhotoBitmap(path)
+        }
+    }
+    val image = bmp
+    if (image != null) {
+        Image(
+            bitmap = image.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(RoundedCornerShape(10.dp))
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Inventory2, contentDescription = null, tint = InkSecondary, modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+private sealed interface BarcodeLookupUiState {
+    data object Idle : BarcodeLookupUiState
+    data object Loading : BarcodeLookupUiState
+    data class Found(val productName: String, val source: String) : BarcodeLookupUiState
+    data object NotFound : BarcodeLookupUiState
+}
+
+@Composable
 private fun ProductEditorDialog(
     currency: String,
     existing: Product?,
@@ -628,6 +662,9 @@ private fun ProductEditorDialog(
     ) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+    val sellFocusRequester = remember { FocusRequester() }
+
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var barcode by remember { mutableStateOf(existing?.barcode ?: initialBarcode) }
     var sku by remember { mutableStateOf(existing?.sku ?: "") }
@@ -640,6 +677,7 @@ private fun ProductEditorDialog(
     var minStock by remember { mutableStateOf(if (existing == null) "5" else com.example.ui.components.UnitUtils.formatQtyPlain(existing.minStock)) }
     var maxStock by remember { mutableStateOf(if (existing == null) "500" else com.example.ui.components.UnitUtils.formatQtyPlain(existing.maxStock)) }
     var unit by remember { mutableStateOf(existing?.unit ?: "pcs") }
+    var unitManuallySet by remember { mutableStateOf(existing != null) }
     var variant by remember { mutableStateOf(existing?.variant ?: "") }
     var batch by remember { mutableStateOf(existing?.batchNumber ?: "") }
     var expiryStr by remember {
@@ -651,20 +689,79 @@ private fun ProductEditorDialog(
     var imageUri by remember { mutableStateOf(existing?.imageUri ?: "") }
     var showMoreDetails by remember { mutableStateOf(false) }
 
+    var lookupState by remember { mutableStateOf<BarcodeLookupUiState>(BarcodeLookupUiState.Idle) }
+    var lastLookedUpCode by remember { mutableStateOf("") }
+
+    val existingCategories = remember(existingProducts) {
+        existingProducts.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted().take(12)
+    }
+    val existingBrands = remember(existingProducts) {
+        existingProducts.map { it.brand.trim() }.filter { it.isNotBlank() }.distinct().sorted().take(10)
+    }
+
+    val matchingExisting = remember(barcode, existingProducts, existing) {
+        val code = barcode.trim()
+        if (code.isBlank()) null
+        else existingProducts.firstOrNull {
+            it.id != existing?.id && it.barcode.equals(code, ignoreCase = true)
+        }
+    }
+    val duplicateBarcode = matchingExisting != null
+
+    fun triggerBarcodeAutoFill(rawCode: String, forceOverwriteName: Boolean = false) {
+        val clean = rawCode.trim()
+        if (!ProductBarcodeLookup.isValidLookupBarcode(clean)) return
+        if (!forceOverwriteName && clean == lastLookedUpCode) return
+        val dup = existingProducts.firstOrNull {
+            it.id != existing?.id && it.barcode.equals(clean, ignoreCase = true)
+        }
+        if (dup != null && !forceOverwriteName) return
+        lastLookedUpCode = clean
+        lookupState = BarcodeLookupUiState.Loading
+        scope.launch {
+            val found = ProductBarcodeLookup.lookup(clean)
+            if (found != null) {
+                if (name.isBlank() || forceOverwriteName) {
+                    name = found.name
+                }
+                if (brand.isBlank() && found.brand.isNotBlank()) {
+                    brand = found.brand
+                }
+                if ((category.isBlank() || category == "General") && found.category.isNotBlank()) {
+                    category = found.category
+                }
+                if (!unitManuallySet && !found.suggestedUnit.isNullOrBlank()) {
+                    unit = found.suggestedUnit
+                }
+                lookupState = BarcodeLookupUiState.Found(found.name, found.source)
+                if (sell.isBlank()) {
+                    try { sellFocusRequester.requestFocus() } catch (_: Exception) {}
+                }
+            } else {
+                lookupState = BarcodeLookupUiState.NotFound
+            }
+        }
+    }
+
+    // Automatically look up barcode when opened from POS unknown scan or after scanning/typing EAN/UPC
+    LaunchedEffect(barcode, existing) {
+        val clean = barcode.trim()
+        if (existing == null && ProductBarcodeLookup.isValidLookupBarcode(clean) && clean.length in listOf(8, 12, 13, 14) && clean != lastLookedUpCode && !duplicateBarcode) {
+            triggerBarcodeAutoFill(clean, forceOverwriteName = false)
+        }
+    }
+
     val dialogContext = LocalContext.current
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            com.example.hardware.LocalMediaHelper.saveProductPhoto(dialogContext, existing?.id ?: "new", uri)
+            LocalMediaHelper.saveProductPhoto(dialogContext, existing?.id ?: "new", uri)
                 .onSuccess { path -> imageUri = path }
                 .onFailure { imageUri = uri.toString() }
         }
     }
 
-    val duplicateBarcode = barcode.isNotBlank() && existingProducts.any {
-        it.id != existing?.id && it.barcode.equals(barcode.trim(), ignoreCase = true)
-    }
     val costVal = cost.toDoubleOrNull() ?: 0.0
     val sellVal = sell.toDoubleOrNull() ?: 0.0
     val marginPct = if (sellVal > 0 && costVal > 0) ((sellVal - costVal) / sellVal) * 100.0 else null
@@ -728,7 +825,7 @@ private fun ProductEditorDialog(
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = if (existing == null) "Enter name & price — done in seconds" else "Update item details",
+                            text = if (existing == null) "Scan barcode to auto-fill name — type price & stock" else "Update item details",
                             style = MaterialTheme.typography.labelMedium,
                             color = InkSecondary
                         )
@@ -739,21 +836,119 @@ private fun ProductEditorDialog(
                 }
                 HorizontalDivider(color = com.example.ui.theme.BorderHairline)
 
-                // Simple, spacious form body
+                // Simple, spacious form body (Scan-First Auto-Fill)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 520.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // 1. Product Name
+                    // 1. Scan / Barcode FIRST so Name, Brand, Category & Unit auto-fill!
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = barcode,
+                            onValueChange = {
+                                barcode = it
+                                if (it.isBlank()) {
+                                    lookupState = BarcodeLookupUiState.Idle
+                                    lastLookedUpCode = ""
+                                }
+                            },
+                            label = { Text(strings.barcode) },
+                            placeholder = { Text("Scan or type code") },
+                            isError = duplicateBarcode,
+                            trailingIcon = if (ProductBarcodeLookup.isValidLookupBarcode(barcode) && !duplicateBarcode) {
+                                {
+                                    IconButton(
+                                        onClick = { triggerBarcodeAutoFill(barcode, forceOverwriteName = true) },
+                                        modifier = Modifier.testTag("barcode_autofill_button")
+                                    ) {
+                                        Icon(Icons.Default.AutoFixHigh, contentDescription = "Auto-fill product name", tint = BrandTeal)
+                                    }
+                                }
+                            } else null,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("product_barcode_input")
+                        )
+                        Button(
+                            onClick = {
+                                onScanBarcode { code ->
+                                    barcode = code
+                                    lastLookedUpCode = ""
+                                    triggerBarcodeAutoFill(code, forceOverwriteName = false)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .heightIn(min = 56.dp)
+                                .testTag("product_scan_autofill_button")
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan", maxLines = 1)
+                        }
+                    }
+
+                    // Live barcode auto-fill status feedback
+                    when {
+                        duplicateBarcode -> {
+                            StatusPill(
+                                text = "Already in shop: ${matchingExisting?.name.orEmpty()}",
+                                textColor = StatusDanger,
+                                backgroundColor = StatusDangerBg
+                            )
+                        }
+                        lookupState is BarcodeLookupUiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = BrandTeal)
+                                Text(
+                                    text = "Auto-filling product details from barcode...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrandTeal
+                                )
+                            }
+                        }
+                        lookupState is BarcodeLookupUiState.Found -> {
+                            val found = lookupState as BarcodeLookupUiState.Found
+                            StatusPill(
+                                text = "✓ Auto-filled (${found.source})",
+                                textColor = StatusSuccess,
+                                backgroundColor = StatusSuccessBg
+                            )
+                        }
+                        lookupState is BarcodeLookupUiState.NotFound -> {
+                            Text(
+                                text = "Not found online — type product name manually below",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkSecondary
+                            )
+                        }
+                    }
+
+                    // 2. Product Name (auto-filled from barcode or manual entry with live unit detection)
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it },
+                        onValueChange = { typed ->
+                            name = typed
+                            if (!unitManuallySet) {
+                                ProductBarcodeLookup.detectUnit(typed)?.let { detected ->
+                                    unit = detected
+                                }
+                            }
+                        },
                         label = { Text("${strings.productName} *") },
-                        placeholder = { Text("e.g. Biscuits, Sugar 1kg") },
+                        placeholder = { Text("Auto-fills from barcode, or type") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         modifier = Modifier
@@ -761,7 +956,7 @@ private fun ProductEditorDialog(
                             .testTag("product_name_input")
                     )
 
-                    // 2. Selling Price & Cost Price (clean 2-column row, short non-wrapping labels)
+                    // 3. Practical Manual Fields: Sell Price & Stock Qty
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = sell,
@@ -772,18 +967,31 @@ private fun ProductEditorDialog(
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
+                                .focusRequester(sellFocusRequester)
                                 .testTag("product_sell_input")
                         )
                         OutlinedTextField(
-                            value = cost,
-                            onValueChange = { cost = it },
-                            label = { Text("Cost Price") },
-                            prefix = { Text("$currency ", color = InkSecondary) },
+                            value = stock,
+                            onValueChange = { stock = it },
+                            label = { Text("Stock Qty") },
+                            placeholder = { Text("0") },
+                            suffix = { Text(cleanUnit, color = InkSecondary) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                     }
+
+                    // 4. Cost Price (optional) + Profit Margin indicator
+                    OutlinedTextField(
+                        value = cost,
+                        onValueChange = { cost = it },
+                        label = { Text("Cost Price (optional)") },
+                        prefix = { Text("$currency ", color = InkSecondary) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     if (marginPct != null) {
                         val isLoss = sellVal < costVal
@@ -798,46 +1006,6 @@ private fun ProductEditorDialog(
                         )
                     }
 
-                    // 3. Stock Qty & Unit quick chips
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = stock,
-                            onValueChange = { stock = it },
-                            label = { Text("Stock Qty") },
-                            placeholder = { Text("0") },
-                            suffix = { Text(cleanUnit, color = InkSecondary) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = barcode,
-                            onValueChange = { barcode = it },
-                            label = { Text(strings.barcode) },
-                            placeholder = { Text("Optional") },
-                            isError = duplicateBarcode,
-                            trailingIcon = {
-                                IconButton(onClick = { onScanBarcode { code -> barcode = code } }) {
-                                    Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode, tint = BrandTeal)
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1.25f)
-                                .testTag("product_barcode_input")
-                        )
-                    }
-                    if (duplicateBarcode) {
-                        Text(
-                            text = "Another item already uses this barcode",
-                            color = StatusDanger,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = strings.unit,
@@ -849,14 +1017,17 @@ private fun ProductEditorDialog(
                                 com.example.ui.components.CleanPillChip(
                                     label = u,
                                     selected = cleanUnit.equals(u, ignoreCase = true),
-                                    onClick = { unit = u },
+                                    onClick = {
+                                        unit = u
+                                        unitManuallySet = true
+                                    },
                                     modifier = Modifier.testTag("unit_chip_$u")
                                 )
                             }
                         }
                     }
 
-                    // 4. Collapsible Optional Advanced Fields
+                    // 5. Collapsible Optional Advanced Fields
                     Surface(
                         onClick = { showMoreDetails = !showMoreDetails },
                         shape = RoundedCornerShape(12.dp),
@@ -889,9 +1060,31 @@ private fun ProductEditorDialog(
                                 OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text(strings.category) }, singleLine = true, modifier = Modifier.weight(1f))
                                 OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text(strings.brand) }, singleLine = true, modifier = Modifier.weight(1f))
                             }
+                            if (existingCategories.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(existingCategories) { cat ->
+                                        com.example.ui.components.CleanPillChip(
+                                            label = cat,
+                                            selected = category.equals(cat, ignoreCase = true),
+                                            onClick = { category = cat }
+                                        )
+                                    }
+                                }
+                            }
+                            if (existingBrands.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(existingBrands) { b ->
+                                        com.example.ui.components.CleanPillChip(
+                                            label = b,
+                                            selected = brand.equals(b, ignoreCase = true),
+                                            onClick = { brand = b }
+                                        )
+                                    }
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text(strings.sku) }, singleLine = true, modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Custom Unit") }, singleLine = true, modifier = Modifier.weight(1f).testTag("product_unit_input"))
+                                OutlinedTextField(value = unit, onValueChange = { unit = it; unitManuallySet = true }, label = { Text("Custom Unit") }, singleLine = true, modifier = Modifier.weight(1f).testTag("product_unit_input"))
                             }
                             OutlinedTextField(
                                 value = wholesale,

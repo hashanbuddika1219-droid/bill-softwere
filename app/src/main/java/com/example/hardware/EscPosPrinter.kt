@@ -239,7 +239,7 @@ object EscPosPrinter {
         val bmp = renderLinesToBitmap(
             paperWidthMm = shop.paperWidthMm.toInt(),
             lines = listOf(
-                ReceiptLine(shop.name.ifBlank { "SmartShop POS" }, bold = true, center = true, scale = 1.25f),
+                ReceiptLine(shop.name.ifBlank { "ZELVO" }, bold = true, center = true, scale = 1.25f),
                 ReceiptLine(shop.address, center = true),
                 ReceiptLine(shop.phone, center = true),
                 ReceiptLine("--------------------------------", center = true),
@@ -248,7 +248,8 @@ object EscPosPrinter {
                 ReceiptLine("Date: ${receiptDateFmt.get()!!.format(Date())}", center = true),
                 ReceiptLine("Sinhala & English Raster Mode OK", center = true),
                 ReceiptLine("--------------------------------", center = true),
-                ReceiptLine(shop.receiptFooter, center = true)
+                ReceiptLine(shop.receiptFooter.trim().ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER }, center = true),
+                ReceiptLine(LocalMediaHelper.SYSTEM_BRANDING_LINE, center = true, scale = 0.78f)
             ),
             logoBitmap = logoBitmap
         )
@@ -266,7 +267,7 @@ object EscPosPrinter {
         val cur = shop.currency
         val dateStr = receiptDateFmt.get()!!.format(invoice.createdAt?.toDate() ?: Date())
         val lines = mutableListOf<ReceiptLine>()
-        lines.add(ReceiptLine(shop.name.ifBlank { "SmartShop POS" }, bold = true, center = true, scale = 1.3f))
+        lines.add(ReceiptLine(shop.name.ifBlank { "ZELVO" }, bold = true, center = true, scale = 1.3f))
         if (shop.receiptHeader.isNotBlank() && shop.receiptHeader != shop.name) {
             lines.add(ReceiptLine(shop.receiptHeader, center = true))
         }
@@ -315,9 +316,9 @@ object EscPosPrinter {
             lines.add(ReceiptLine(left = "Total Debt Balance", right = "$cur ${formatPlainMoney(customerBalance)}", bold = true))
         }
         lines.add(ReceiptLine("--------------------------------", center = true))
-        if (shop.receiptFooter.isNotBlank()) {
-            lines.add(ReceiptLine(shop.receiptFooter, center = true))
-        }
+        val footerText = shop.receiptFooter.trim().ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER }
+        lines.add(ReceiptLine(footerText, center = true))
+        lines.add(ReceiptLine(LocalMediaHelper.SYSTEM_BRANDING_LINE, center = true, scale = 0.78f))
         val bmp = renderLinesToBitmap(shop.paperWidthMm.toInt(), lines, logoBitmap)
         val bytes = bitmapToEscPosRaster(bmp)
         bmp.recycle()
@@ -347,7 +348,8 @@ object EscPosPrinter {
             lines.add(ReceiptLine(left = "$d ${entry.entryType}", right = "$cur ${formatPlainMoney(entry.amount)}"))
         }
         lines.add(ReceiptLine("--------------------------------", center = true))
-        lines.add(ReceiptLine(shop.receiptFooter, center = true))
+        lines.add(ReceiptLine(shop.receiptFooter.trim().ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER }, center = true))
+        lines.add(ReceiptLine(LocalMediaHelper.SYSTEM_BRANDING_LINE, center = true, scale = 0.78f))
         val bmp = renderLinesToBitmap(shop.paperWidthMm.toInt(), lines)
         val bytes = bitmapToEscPosRaster(bmp)
         bmp.recycle()

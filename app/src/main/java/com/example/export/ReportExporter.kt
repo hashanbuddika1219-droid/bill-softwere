@@ -6,7 +6,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import androidx.core.content.FileProvider
+import com.example.hardware.LocalMediaHelper
 import com.example.data.Customer
 import com.example.data.Invoice
 import com.example.data.LedgerEntry
@@ -102,35 +106,173 @@ object ReportExporter {
         Result.failure(e)
     }
 
-    fun exportInvoicePdf(context: Context, shop: Shop, invoice: Invoice): Result<Unit> {
+    fun exportInvoicePdf(context: Context, shop: Shop, invoice: Invoice): Result<Unit> = try {
         val cur = shop.currency
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
             .format(invoice.createdAt?.toDate() ?: Date())
-        val rows = mutableListOf(
-            "Date" to dateStr,
-            "Cashier" to invoice.cashierName,
-            "Customer" to invoice.customerName.ifBlank { "Walk-in" },
-            "Payment Method" to invoice.paymentMethod,
-            "--- ITEMS ---" to ""
-        )
-        invoice.parsedItems().forEach {
-            val qtyStr = com.example.ui.components.UnitUtils.formatQtyClean(it.qty)
-            rows.add("${it.name} ($qtyStr ${it.unit} x ${"%.2f".format(it.unitPrice)})" to "$cur ${"%.2f".format(it.total)}")
+        val doc = PdfDocument()
+        val pageWidth = 420
+        val margin = 28f
+        val usableW = (pageWidth - margin * 2).toInt()
+        val items = invoice.parsedItems()
+        val logoBitmap = LocalMediaHelper.loadShopLogoBitmap(context, shop.id)
+        val logoH = logoBitmap?.let { src ->
+            val maxW = 140f
+            val maxH = 72f
+            val ratio = minOf(maxW / src.width, maxH / src.height, 1f)
+            (src.height * ratio).toInt() + 12
+        } ?: 0
+        val pageHeight = maxOf(560, 320 + logoH + items.size * 34)
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create())
+        val canvas = page.canvas
+        canvas.drawColor(Color.WHITE)
+
+        val shopTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 18f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        rows.add("--- SUMMARY ---" to "")
-        rows.add("Subtotal" to "$cur ${"%.2f".format(invoice.subtotal)}")
-        rows.add("Discounts" to "-$cur ${"%.2f".format(invoice.itemDiscountTotal + invoice.billDiscount)}")
-        rows.add("Tax" to "$cur ${"%.2f".format(invoice.taxAmount)}")
-        rows.add("GRAND TOTAL" to "$cur ${"%.2f".format(invoice.grandTotal)}")
-        rows.add("Paid" to "$cur ${"%.2f".format(invoice.paidAmount)}")
-        if (invoice.creditAmount > 0.0) rows.add("Credit Balance" to "$cur ${"%.2f".format(invoice.creditAmount)}")
-        return exportTextReportPdf(
-            context = context,
-            fileName = invoice.invoiceNumber.replace("[^a-zA-Z0-9_-]".toRegex(), "_"),
-            title = "${shop.name} — ${invoice.invoiceNumber}",
-            subtitle = "${shop.address}  ${shop.phone}",
-            rows = rows
-        )
+        val centerMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.DKGRAY
+            textSize = 10.5f
+            textAlign = Paint.Align.CENTER
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.DKGRAY
+            textSize = 10.5f
+        }
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 10.5f
+            textAlign = Paint.Align.RIGHT
+        }
+        val boldLeft = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 11f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val boldRight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 12f
+            textAlign = Paint.Align.RIGHT
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val rulePaint = Paint().apply {
+            color = Color.LTGRAY
+            strokeWidth = 1f
+        }
+
+        var y = 30f
+        if (logoBitmap != null && !logoBitmap.isRecycled) {
+            val maxW = 140f
+            val maxH = 72f
+            val ratio = minOf(maxW / logoBitmap.width, maxH / logoBitmap.height, 1f)
+            val nw = (logoBitmap.width * ratio).toInt().coerceAtLeast(1)
+            val nh = (logoBitmap.height * ratio).toInt().coerceAtLeast(1)
+            val scaled = android.graphics.Bitmap.createScaledBitmap(logoBitmap, nw, nh, true)
+            canvas.drawBitmap(scaled, (pageWidth - nw) / 2f, y, null)
+            y += nh + 14f
+            if (scaled !== logoBitmap) scaled.recycle()
+        }
+
+        val cx = pageWidth / 2f
+        canvas.drawText(shop.name.ifBlank { "ZELVO" }, cx, y, shopTitlePaint)
+        y += 16f
+        if (shop.receiptHeader.isNotBlank() && shop.receiptHeader.trim() != shop.name.trim()) {
+            canvas.drawText(shop.receiptHeader.trim(), cx, y, centerMuted)
+            y += 13f
+        }
+        if (shop.address.isNotBlank()) {
+            canvas.drawText(shop.address.trim(), cx, y, centerMuted)
+            y += 13f
+        }
+        if (shop.phone.isNotBlank()) {
+            canvas.drawText("Tel: ${shop.phone.trim()}", cx, y, centerMuted)
+            y += 13f
+        }
+
+        y += 4f
+        canvas.drawLine(margin, y, pageWidth - margin, y, rulePaint)
+        y += 16f
+
+        fun meta(k: String, v: String) {
+            canvas.drawText(k, margin, y, labelPaint)
+            canvas.drawText(v, pageWidth - margin, y, valuePaint)
+            y += 15f
+        }
+        meta("Bill #", invoice.invoiceNumber)
+        meta("Date", dateStr)
+        if (invoice.cashierName.isNotBlank()) meta("Cashier", invoice.cashierName)
+        meta("Customer", invoice.customerName.ifBlank { "Walk-in" })
+
+        y += 2f
+        canvas.drawLine(margin, y, pageWidth - margin, y, rulePaint)
+        y += 16f
+
+        items.forEach { it ->
+            val qtyStr = com.example.ui.components.UnitUtils.formatQtyClean(it.qty)
+            canvas.drawText(it.name.take(40), margin, y, boldLeft)
+            y += 14f
+            canvas.drawText("$qtyStr ${it.unit} x ${"%.2f".format(it.unitPrice)}", margin, y, labelPaint)
+            canvas.drawText("$cur ${"%.2f".format(it.total)}", pageWidth - margin, y, valuePaint)
+            y += 18f
+        }
+
+        canvas.drawLine(margin, y, pageWidth - margin, y, rulePaint)
+        y += 16f
+
+        val disc = invoice.itemDiscountTotal + invoice.billDiscount
+        if (disc > 0.0) {
+            meta("Subtotal", "$cur ${"%.2f".format(invoice.subtotal)}")
+            meta("Discount", "-$cur ${"%.2f".format(disc)}")
+        }
+        if (invoice.taxAmount > 0.0) {
+            meta("Tax", "$cur ${"%.2f".format(invoice.taxAmount)}")
+        }
+        canvas.drawText("TOTAL", margin, y, boldLeft.apply { textSize = 13f })
+        canvas.drawText("$cur ${"%.2f".format(invoice.grandTotal)}", pageWidth - margin, y, boldRight.apply { textSize = 13f })
+        y += 18f
+        meta("Paid (${invoice.paymentMethod})", "$cur ${"%.2f".format(invoice.paidAmount)}")
+        if (invoice.changeAmount > 0.0) meta("Change", "$cur ${"%.2f".format(invoice.changeAmount)}")
+        if (invoice.creditAmount > 0.0) meta("Credit Due", "$cur ${"%.2f".format(invoice.creditAmount)}")
+
+        y += 4f
+        canvas.drawLine(margin, y, pageWidth - margin, y, rulePaint)
+        y += 16f
+
+        val footerText = shop.receiptFooter.trim().ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER }
+        val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 11f
+        }
+        val footerLayout = StaticLayout.Builder
+            .obtain(footerText, 0, footerText.length, footerPaint, usableW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(2f, 1.1f)
+            .build()
+        canvas.save()
+        canvas.translate(margin, y)
+        footerLayout.draw(canvas)
+        canvas.restore()
+        y += footerLayout.height + 12f
+
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.GRAY
+            textSize = 8.5f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(LocalMediaHelper.SYSTEM_BRANDING_LINE, cx, y, brandPaint)
+
+        doc.finishPage(page)
+        val safeFile = invoice.invoiceNumber.replace("[^a-zA-Z0-9_-]".toRegex(), "_")
+        val outFile = File(exportDir(context), "$safeFile.pdf")
+        FileOutputStream(outFile).use { doc.writeTo(it) }
+        doc.close()
+        shareFile(context, outFile, "application/pdf", "${shop.name} — ${invoice.invoiceNumber}")
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     fun exportCustomerStatementPdf(
