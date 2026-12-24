@@ -28,12 +28,51 @@ service cloud.firestore {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
     function isOptNumber(data, field, minVal, maxVal) {
       return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
     }
 
+    function isOptNullableNumber(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptMap(data, field, maxSize) {
+      return !(field in data) || (data[field] is map && data[field].size() <= maxSize);
+    }
+
     function isOptTimestamp(data, field) {
       return !(field in data) || (data[field] is timestamp && data[field] <= request.time);
+    }
+
+    function isValidExtraBarcodes(data) {
+      return !('extraBarcodes' in data) || (
+        data.extraBarcodes is list &&
+        data.extraBarcodes.size() <= 20 &&
+        (data.extraBarcodes.size() <= 0 || (data.extraBarcodes[0] is string && data.extraBarcodes[0].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 1 || (data.extraBarcodes[1] is string && data.extraBarcodes[1].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 2 || (data.extraBarcodes[2] is string && data.extraBarcodes[2].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 3 || (data.extraBarcodes[3] is string && data.extraBarcodes[3].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 4 || (data.extraBarcodes[4] is string && data.extraBarcodes[4].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 5 || (data.extraBarcodes[5] is string && data.extraBarcodes[5].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 6 || (data.extraBarcodes[6] is string && data.extraBarcodes[6].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 7 || (data.extraBarcodes[7] is string && data.extraBarcodes[7].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 8 || (data.extraBarcodes[8] is string && data.extraBarcodes[8].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 9 || (data.extraBarcodes[9] is string && data.extraBarcodes[9].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 10 || (data.extraBarcodes[10] is string && data.extraBarcodes[10].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 11 || (data.extraBarcodes[11] is string && data.extraBarcodes[11].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 12 || (data.extraBarcodes[12] is string && data.extraBarcodes[12].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 13 || (data.extraBarcodes[13] is string && data.extraBarcodes[13].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 14 || (data.extraBarcodes[14] is string && data.extraBarcodes[14].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 15 || (data.extraBarcodes[15] is string && data.extraBarcodes[15].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 16 || (data.extraBarcodes[16] is string && data.extraBarcodes[16].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 17 || (data.extraBarcodes[17] is string && data.extraBarcodes[17].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 18 || (data.extraBarcodes[18] is string && data.extraBarcodes[18].size() <= 80)) &&
+        (data.extraBarcodes.size() <= 19 || (data.extraBarcodes[19] is string && data.extraBarcodes[19].size() <= 80))
+      );
     }
 
     function isValidMemberUids(list, ownerId) {
@@ -55,6 +94,11 @@ service cloud.firestore {
         request.auth.uid in get(/databases/$(database)/documents/shops/$(shopId)).data.memberUids;
     }
 
+    function hasMatchingShopParent(data, shopId) {
+      return hasShopAccessParent(shopId) &&
+        data.ownerId == get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId;
+    }
+
     function isShopOwnerParent(shopId) {
       return exists(/databases/$(database)/documents/shops/$(shopId)) &&
         get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId == request.auth.uid;
@@ -65,7 +109,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() <= 120 &&
-        data.language in ['en', 'si'] &&
+        data.language in ['en', 'si', 'ta'] &&
         isOptString(data, 'activeShopId', 128) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -78,13 +122,21 @@ service cloud.firestore {
         data.businessType in ['SUPERMARKET', 'GROCERY', 'HARDWARE', 'MOBILE', 'CLOTHING', 'PHARMACY', 'GENERAL'] &&
         isOptString(data, 'address', 300) &&
         isOptString(data, 'phone', 40) &&
+        isOptString(data, 'brn', 80) &&
+        isOptString(data, 'tin', 80) &&
         data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
+        isOptBool(data, 'taxEnabled') &&
         data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100 &&
+        isOptString(data, 'timeZone', 80) &&
+        isOptString(data, 'dateFormat', 40) &&
+        isOptString(data, 'invoicePrefix', 24) &&
+        isOptString(data, 'defaultPaymentMethod', 32) &&
+        isOptString(data, 'activeBranchName', 120) &&
         isOptString(data, 'receiptHeader', 300) &&
         isOptString(data, 'receiptFooter', 300) &&
         data.paperWidthMm in [58, 80] &&
         data.autoPrint is bool &&
-        data.printerType in ['NONE', 'BLUETOOTH', 'WIFI', 'USB'] &&
+        data.printerType in ['NONE', 'BLUETOOTH', 'BLE', 'WIFI', 'USB'] &&
         isOptString(data, 'printerName', 120) &&
         isOptString(data, 'printerAddress', 120) &&
         data.printerPort is int && data.printerPort >= 1 && data.printerPort <= 65535 &&
@@ -107,20 +159,28 @@ service cloud.firestore {
       return isValidSubBase(data, shopId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
         data.barcode is string && data.barcode.size() <= 80 &&
+        isValidExtraBarcodes(data) &&
         isOptString(data, 'sku', 80) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
         isOptString(data, 'brand', 80) &&
+        isOptString(data, 'description', 500) &&
         data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 100000000 &&
         data.sellingPrice is number && data.sellingPrice >= 0 && data.sellingPrice <= 100000000 &&
         data.wholesalePrice is number && data.wholesalePrice >= 0 && data.wholesalePrice <= 100000000 &&
+        isOptNumber(data, 'specialPrice', 0, 1000000000) &&
+        isOptNumber(data, 'wholesaleMinQty', 0, 10000000) &&
         data.stockQty is number && data.stockQty >= -1000000 && data.stockQty <= 100000000 &&
         data.minStock is number && data.minStock >= 0 && data.minStock <= 100000000 &&
         data.maxStock is number && data.maxStock >= 0 && data.maxStock <= 100000000 &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        isOptString(data, 'conversionUnit', 30) &&
+        isOptNumber(data, 'conversionFactor', 0, 1000000) &&
         isOptString(data, 'variant', 80) &&
         isOptString(data, 'batchNumber', 80) &&
-        isOptNumber(data, 'expiryDateMillis', 0, 9999999999999) &&
+        isOptNullableNumber(data, 'manufacturingDateMillis', 0, 9999999999999) &&
+        isOptNullableNumber(data, 'expiryDateMillis', 0, 9999999999999) &&
         isOptString(data, 'supplierName', 120) &&
+        isOptString(data, 'branchId', 128) &&
         isOptString(data, 'imageUri', 500) &&
         data.soldCount is number && data.soldCount >= 0 && data.soldCount <= 100000000 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -131,10 +191,11 @@ service cloud.firestore {
       return isValidSubBase(data, shopId) &&
         data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
         data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
-        data.type in ['SALE', 'PURCHASE', 'RETURN', 'PURCHASE_RETURN', 'ADJUSTMENT', 'CANCEL_RESTORE'] &&
+        data.type in ['SALE', 'PURCHASE', 'RETURN', 'PURCHASE_RETURN', 'ADJUSTMENT', 'CANCEL_RESTORE', 'TRANSFER_OUT', 'TRANSFER_IN', 'EXCHANGE'] &&
         data.qtyDelta is number && data.qtyDelta >= -1000000 && data.qtyDelta <= 1000000 &&
         data.reason is string && data.reason.size() <= 240 &&
         isOptString(data, 'referenceId', 128) &&
+        isOptString(data, 'branchId', 128) &&
         data.actorName is string && data.actorName.size() <= 120 &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -145,15 +206,21 @@ service cloud.firestore {
         data.status in ['COMPLETED', 'PARTIAL', 'CREDIT', 'PARTIAL_RETURN', 'RETURNED', 'CANCELLED'] &&
         isOptString(data, 'customerId', 128) &&
         isOptString(data, 'customerName', 160) &&
+        isOptString(data, 'cashierUid', 128) &&
         data.cashierName is string && data.cashierName.size() <= 120 &&
+        isOptString(data, 'branchId', 128) &&
+        isOptString(data, 'branchName', 120) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 150 &&
         data.subtotal is number && data.subtotal >= 0 &&
         data.itemDiscountTotal is number && data.itemDiscountTotal >= 0 &&
         data.billDiscount is number && data.billDiscount >= 0 &&
+        isOptNumber(data, 'billDiscountPercent', 0, 100) &&
         data.taxAmount is number && data.taxAmount >= 0 &&
         data.grandTotal is number && data.grandTotal >= 0 &&
         data.totalCost is number && data.totalCost >= 0 &&
         data.profit is number &&
+        isOptNumber(data, 'returnedTotal', 0, 10000000000) &&
+        isOptMap(data, 'returnedItemQtys', 200) &&
         data.paymentMethod in ['CASH', 'CARD', 'BANK_TRANSFER', 'SPLIT', 'CREDIT'] &&
         data.cashPaid is number && data.cashPaid >= 0 &&
         data.cardPaid is number && data.cardPaid >= 0 &&
@@ -161,6 +228,7 @@ service cloud.firestore {
         data.paidAmount is number && data.paidAmount >= 0 &&
         data.creditAmount is number && data.creditAmount >= 0 &&
         data.changeAmount is number && data.changeAmount >= 0 &&
+        isOptString(data, 'exchangeRefInvoiceId', 128) &&
         isOptString(data, 'notes', 300) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -183,6 +251,7 @@ service cloud.firestore {
         data.phone is string && data.phone.size() <= 40 &&
         isOptString(data, 'address', 300) &&
         data.creditLimit is number && data.creditLimit >= 0 &&
+        isOptNumber(data, 'discountPercent', 0, 100) &&
         data.totalPurchases is number && data.totalPurchases >= 0 &&
         data.totalPaid is number && data.totalPaid >= 0 &&
         data.outstandingBalance is number && data.outstandingBalance >= -100000000 &&
@@ -213,7 +282,7 @@ service cloud.firestore {
         data.totalAmount is number && data.totalAmount >= 0 &&
         data.paidAmount is number && data.paidAmount >= 0 &&
         data.outstandingAmount is number && data.outstandingAmount >= 0 &&
-        data.status in ['CONFIRMED', 'RETURNED'] &&
+        data.status in ['DRAFT', 'ORDERED', 'CONFIRMED', 'RETURNED'] &&
         isOptString(data, 'notes', 300) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -221,11 +290,12 @@ service cloud.firestore {
 
     function isValidExpense(data, shopId) {
       return isValidSubBase(data, shopId) &&
-        data.category in ['ELECTRICITY', 'RENT', 'SALARY', 'TRANSPORT', 'OTHER'] &&
+        data.category in ['ELECTRICITY', 'RENT', 'SALARY', 'TRANSPORT', 'SUPPLIES', 'OTHER'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
         data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
         isOptString(data, 'notes', 300) &&
         data.recordedBy is string && data.recordedBy.size() <= 120 &&
+        isOptBool(data, 'deductFromDrawer') &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -247,29 +317,92 @@ service cloud.firestore {
         isOptString(data, 'userUid', 128) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.email is string && data.email.size() <= 200 &&
-        data.role in ['OWNER', 'MANAGER', 'CASHIER', 'STOCK_MANAGER'] &&
+        data.role in ['OWNER', 'MANAGER', 'CASHIER', 'STOCK_MANAGER', 'CUSTOM'] &&
+        isOptString(data, 'pinHash', 128) &&
+        isOptString(data, 'pinSalt', 128) &&
         data.canOverridePrice is bool &&
+        isOptBool(data, 'canApplyDiscount') &&
+        isOptNumber(data, 'maxDiscountPercent', 0, 100) &&
         data.canCancelBills is bool &&
         data.canDeleteProducts is bool &&
         data.canManageStock is bool &&
         data.canViewReports is bool &&
         data.canManageExpenses is bool &&
+        isOptBool(data, 'canManageSettings') &&
+        isOptBool(data, 'active') &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidShift(data, shopId) {
       return isValidSubBase(data, shopId) &&
+        isOptString(data, 'cashierUid', 128) &&
         data.cashierName is string && data.cashierName.size() <= 120 &&
+        isOptString(data, 'branchId', 128) &&
         data.status in ['OPEN', 'CLOSED'] &&
         data.openingCash is number && data.openingCash >= 0 &&
         isOptNumber(data, 'closingCash', 0, 100000000) &&
         isOptNumber(data, 'expectedCash', -100000000, 100000000) &&
         data.cashSales is number && data.cashSales >= 0 &&
+        isOptNumber(data, 'cashIn', 0, 10000000000) &&
+        isOptNumber(data, 'cashOut', 0, 10000000000) &&
+        isOptNumber(data, 'refundTotal', 0, 10000000000) &&
+        isOptNumber(data, 'variance', -10000000000, 10000000000) &&
+        isOptString(data, 'notes', 300) &&
         data.openedAt is timestamp && data.openedAt <= request.time &&
         isOptTimestamp(data, 'closedAt') &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBranch(data, shopId) {
+      return isValidSubBase(data, shopId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isOptString(data, 'address', 300) &&
+        isOptString(data, 'phone', 40) &&
+        data.isDefault is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockTransfer(data, shopId) {
+      return isValidSubBase(data, shopId) &&
+        data.fromBranchId is string && data.fromBranchId.size() >= 1 && data.fromBranchId.size() <= 128 &&
+        data.fromBranchName is string && data.fromBranchName.size() >= 1 && data.fromBranchName.size() <= 120 &&
+        data.toBranchId is string && data.toBranchId.size() >= 1 && data.toBranchId.size() <= 128 &&
+        data.toBranchName is string && data.toBranchName.size() >= 1 && data.toBranchName.size() <= 120 &&
+        data.fromBranchId != data.toBranchId &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+        data.qty is number && data.qty > 0 && data.qty <= 1000000 &&
+        isOptString(data, 'notes', 240) &&
+        data.actorName is string && data.actorName.size() <= 120 &&
+        data.status in ['PENDING', 'COMPLETED', 'CANCELLED'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidProductBatch(data, shopId) {
+      return isValidSubBase(data, shopId) &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+        isOptString(data, 'branchId', 128) &&
+        data.batchNumber is string && data.batchNumber.size() >= 1 && data.batchNumber.size() <= 80 &&
+        data.qty is number && data.qty >= 0 && data.qty <= 100000000 &&
+        data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 1000000000 &&
+        isOptNullableNumber(data, 'manufacturingDateMillis', 0, 9999999999999) &&
+        isOptNullableNumber(data, 'expiryDateMillis', 0, 9999999999999) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCashDrawerEntry(data, shopId) {
+      return isValidSubBase(data, shopId) &&
+        data.shiftId is string && data.shiftId.size() >= 1 && data.shiftId.size() <= 128 &&
+        data.type in ['OPENING', 'CASH_IN', 'CASH_OUT', 'EXPENSE', 'REFUND', 'CLOSING'] &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000000 &&
+        data.reason is string && data.reason.size() <= 240 &&
+        data.actorName is string && data.actorName.size() <= 120 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidAuditLog(data, shopId) {
@@ -344,7 +477,15 @@ service cloud.firestore {
         request.auth.uid in incoming().memberUids &&
         (incoming().subscriptionStatus == 'TRIAL' || isSuperAdmin()) &&
         incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'businessType', 'currency', 'taxRate', 'paperWidthMm', 'autoPrint', 'printerType', 'printerPort', 'subscriptionStatus', 'subscriptionPlan', 'staffCount', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'businessType', 'address', 'phone', 'currency', 'taxRate', 'receiptHeader', 'receiptFooter', 'paperWidthMm', 'autoPrint', 'printerType', 'printerName', 'printerAddress', 'printerPort', 'lastBillNumber', 'subscriptionStatus', 'subscriptionPlan', 'trialEndsAt', 'staffCount', 'createdAt', 'updatedAt']);
+        incoming().keys().hasOnly([
+          'ownerId', 'memberUids', 'name', 'businessType', 'address', 'phone',
+          'brn', 'tin', 'currency', 'taxEnabled', 'taxRate', 'timeZone',
+          'dateFormat', 'invoicePrefix', 'defaultPaymentMethod', 'activeBranchName',
+          'receiptHeader', 'receiptFooter', 'paperWidthMm', 'autoPrint',
+          'printerType', 'printerName', 'printerAddress', 'printerPort',
+          'lastBillNumber', 'subscriptionStatus', 'subscriptionPlan', 'trialEndsAt',
+          'staffCount', 'createdAt', 'updatedAt'
+        ]);
 
       allow update: if isSignedIn() && isValidId(shopId) && isValidShop(incoming()) && (
         (isSuperAdmin() &&
@@ -361,7 +502,9 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'businessType', 'address', 'phone', 'currency', 'taxRate',
+            'name', 'businessType', 'address', 'phone', 'brn', 'tin',
+            'currency', 'taxEnabled', 'taxRate', 'timeZone', 'dateFormat',
+            'invoicePrefix', 'defaultPaymentMethod', 'activeBranchName',
             'receiptHeader', 'receiptFooter', 'paperWidthMm', 'autoPrint',
             'printerType', 'printerName', 'printerAddress', 'printerPort',
             'lastBillNumber', 'memberUids', 'staffCount', 'updatedAt'
@@ -381,7 +524,14 @@ service cloud.firestore {
           isValidProduct(incoming(), shopId) &&
           request.auth.uid in incoming().memberUids &&
           incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'name', 'barcode', 'category', 'purchasePrice', 'sellingPrice', 'wholesalePrice', 'stockQty', 'minStock', 'maxStock', 'unit', 'soldCount', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'name', 'barcode', 'sku', 'category', 'brand', 'purchasePrice', 'sellingPrice', 'wholesalePrice', 'stockQty', 'minStock', 'maxStock', 'unit', 'variant', 'batchNumber', 'expiryDateMillis', 'supplierName', 'imageUri', 'soldCount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'shopId', 'ownerId', 'memberUids', 'name', 'barcode', 'extraBarcodes',
+            'sku', 'category', 'brand', 'description', 'purchasePrice', 'sellingPrice',
+            'wholesalePrice', 'specialPrice', 'wholesaleMinQty', 'stockQty', 'minStock',
+            'maxStock', 'unit', 'conversionUnit', 'conversionFactor', 'variant',
+            'batchNumber', 'manufacturingDateMillis', 'expiryDateMillis', 'supplierName',
+            'branchId', 'imageUri', 'soldCount', 'createdAt', 'updatedAt'
+          ]) &&
           hasShopAccessParent(shopId);
 
         allow update: if isSignedIn() && isValidId(shopId) && isValidId(productId) &&
@@ -391,9 +541,12 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'barcode', 'sku', 'category', 'brand', 'purchasePrice', 'sellingPrice',
-            'wholesalePrice', 'stockQty', 'minStock', 'maxStock', 'unit', 'variant',
-            'batchNumber', 'expiryDateMillis', 'supplierName', 'imageUri', 'soldCount', 'updatedAt'
+            'name', 'barcode', 'extraBarcodes', 'sku', 'category', 'brand', 'description',
+            'purchasePrice', 'sellingPrice', 'wholesalePrice', 'specialPrice',
+            'wholesaleMinQty', 'stockQty', 'minStock', 'maxStock', 'unit',
+            'conversionUnit', 'conversionFactor', 'variant', 'batchNumber',
+            'manufacturingDateMillis', 'expiryDateMillis', 'supplierName', 'branchId',
+            'imageUri', 'soldCount', 'updatedAt'
           ]);
 
         allow delete: if isSignedIn() && isValidId(shopId) && isValidId(productId) && request.auth.uid in existing().memberUids;
@@ -408,7 +561,7 @@ service cloud.firestore {
           isValidStockMovement(incoming(), shopId) &&
           request.auth.uid in incoming().memberUids &&
           incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'productId', 'productName', 'type', 'qtyDelta', 'reason', 'actorName', 'createdAt']) &&
-          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'productId', 'productName', 'type', 'qtyDelta', 'reason', 'referenceId', 'actorName', 'createdAt']) &&
+          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'productId', 'productName', 'type', 'qtyDelta', 'reason', 'referenceId', 'branchId', 'actorName', 'createdAt']) &&
           hasShopAccessParent(shopId);
 
         allow update, delete: if false;
@@ -423,7 +576,15 @@ service cloud.firestore {
           isValidInvoice(incoming(), shopId) &&
           request.auth.uid in incoming().memberUids &&
           incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'invoiceNumber', 'status', 'cashierName', 'items', 'subtotal', 'itemDiscountTotal', 'billDiscount', 'taxAmount', 'grandTotal', 'totalCost', 'profit', 'paymentMethod', 'cashPaid', 'cardPaid', 'bankPaid', 'paidAmount', 'creditAmount', 'changeAmount', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'invoiceNumber', 'status', 'customerId', 'customerName', 'cashierName', 'items', 'subtotal', 'itemDiscountTotal', 'billDiscount', 'taxAmount', 'grandTotal', 'totalCost', 'profit', 'paymentMethod', 'cashPaid', 'cardPaid', 'bankPaid', 'paidAmount', 'creditAmount', 'changeAmount', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'shopId', 'ownerId', 'memberUids', 'invoiceNumber', 'status', 'customerId',
+            'customerName', 'cashierUid', 'cashierName', 'branchId', 'branchName',
+            'items', 'subtotal', 'itemDiscountTotal', 'billDiscount', 'billDiscountPercent',
+            'taxAmount', 'grandTotal', 'totalCost', 'profit', 'returnedTotal',
+            'returnedItemQtys', 'paymentMethod', 'cashPaid', 'cardPaid', 'bankPaid',
+            'paidAmount', 'creditAmount', 'changeAmount', 'exchangeRefInvoiceId',
+            'notes', 'createdAt', 'updatedAt'
+          ]) &&
           hasShopAccessParent(shopId);
 
         allow update: if isSignedIn() && isValidId(shopId) && isValidId(invoiceId) &&
@@ -433,7 +594,7 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           !(existing().status in ['RETURNED', 'CANCELLED']) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'creditAmount', 'notes', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'creditAmount', 'returnedTotal', 'returnedItemQtys', 'notes', 'updatedAt']);
 
         allow delete: if false;
       }
@@ -463,7 +624,7 @@ service cloud.firestore {
           isValidCustomer(incoming(), shopId) &&
           request.auth.uid in incoming().memberUids &&
           incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'name', 'phone', 'creditLimit', 'totalPurchases', 'totalPaid', 'outstandingBalance', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'name', 'phone', 'address', 'creditLimit', 'totalPurchases', 'totalPaid', 'outstandingBalance', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'name', 'phone', 'address', 'creditLimit', 'discountPercent', 'totalPurchases', 'totalPaid', 'outstandingBalance', 'createdAt', 'updatedAt']) &&
           hasShopAccessParent(shopId);
 
         allow update: if isSignedIn() && isValidId(shopId) && isValidId(customerId) &&
@@ -472,7 +633,7 @@ service cloud.firestore {
           incoming().shopId == existing().shopId &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'creditLimit', 'totalPurchases', 'totalPaid', 'outstandingBalance', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'creditLimit', 'discountPercent', 'totalPurchases', 'totalPaid', 'outstandingBalance', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(shopId) && isValidId(customerId) && existing().ownerId == request.auth.uid;
       }
@@ -519,6 +680,10 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           existing().status != 'RETURNED' &&
+          (existing().status == incoming().status ||
+            (existing().status == 'DRAFT' && incoming().status in ['ORDERED', 'CONFIRMED', 'RETURNED']) ||
+            (existing().status == 'ORDERED' && incoming().status in ['CONFIRMED', 'RETURNED']) ||
+            (existing().status == 'CONFIRMED' && incoming().status == 'RETURNED')) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'outstandingAmount', 'notes', 'updatedAt']);
 
         allow delete: if false;
@@ -533,7 +698,7 @@ service cloud.firestore {
           isValidExpense(incoming(), shopId) &&
           request.auth.uid in incoming().memberUids &&
           incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'category', 'title', 'amount', 'recordedBy', 'createdAt']) &&
-          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'category', 'title', 'amount', 'notes', 'recordedBy', 'createdAt']) &&
+          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'category', 'title', 'amount', 'notes', 'recordedBy', 'deductFromDrawer', 'createdAt']) &&
           hasShopAccessParent(shopId);
 
         allow update: if false;
@@ -565,7 +730,13 @@ service cloud.firestore {
           incoming().ownerId == request.auth.uid &&
           request.auth.uid in incoming().memberUids &&
           incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'name', 'email', 'role', 'canOverridePrice', 'canCancelBills', 'canDeleteProducts', 'canManageStock', 'canViewReports', 'canManageExpenses', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'userUid', 'name', 'email', 'role', 'canOverridePrice', 'canCancelBills', 'canDeleteProducts', 'canManageStock', 'canViewReports', 'canManageExpenses', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'shopId', 'ownerId', 'memberUids', 'userUid', 'name', 'email', 'role',
+            'pinHash', 'pinSalt', 'canOverridePrice', 'canApplyDiscount',
+            'maxDiscountPercent', 'canCancelBills', 'canDeleteProducts',
+            'canManageStock', 'canViewReports', 'canManageExpenses',
+            'canManageSettings', 'active', 'createdAt', 'updatedAt'
+          ]) &&
           isShopOwnerParent(shopId);
 
         allow update: if isSignedIn() && isValidId(shopId) && isValidId(staffId) &&
@@ -574,7 +745,12 @@ service cloud.firestore {
           incoming().shopId == existing().shopId &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'role', 'canOverridePrice', 'canCancelBills', 'canDeleteProducts', 'canManageStock', 'canViewReports', 'canManageExpenses', 'userUid', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'email', 'role', 'pinHash', 'pinSalt', 'canOverridePrice',
+            'canApplyDiscount', 'maxDiscountPercent', 'canCancelBills',
+            'canDeleteProducts', 'canManageStock', 'canViewReports',
+            'canManageExpenses', 'canManageSettings', 'active', 'userUid', 'updatedAt'
+          ]);
 
         allow delete: if isSignedIn() && isValidId(shopId) && isValidId(staffId) && existing().ownerId == request.auth.uid;
       }
@@ -588,7 +764,12 @@ service cloud.firestore {
           isValidShift(incoming(), shopId) &&
           request.auth.uid in incoming().memberUids &&
           incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'cashierName', 'status', 'openingCash', 'cashSales', 'openedAt', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'cashierName', 'status', 'openingCash', 'closingCash', 'expectedCash', 'cashSales', 'openedAt', 'closedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'shopId', 'ownerId', 'memberUids', 'cashierUid', 'cashierName', 'branchId',
+            'status', 'openingCash', 'closingCash', 'expectedCash', 'cashSales',
+            'cashIn', 'cashOut', 'refundTotal', 'variance', 'notes',
+            'openedAt', 'closedAt', 'createdAt', 'updatedAt'
+          ]) &&
           hasShopAccessParent(shopId);
 
         allow update: if isSignedIn() && isValidId(shopId) && isValidId(shiftId) &&
@@ -598,9 +779,91 @@ service cloud.firestore {
           incoming().shopId == existing().shopId &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closingCash', 'expectedCash', 'cashSales', 'closedAt', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'closingCash', 'expectedCash', 'cashSales',
+            'cashIn', 'cashOut', 'refundTotal', 'variance', 'notes',
+            'closedAt', 'updatedAt'
+          ]);
 
         allow delete: if false;
+      }
+
+      // ---------- Branches ----------
+      match /branches/{branchId} {
+        allow get: if isSignedIn() && isValidId(shopId) && isValidId(branchId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids && resource.data.shopId == shopId;
+
+        allow create: if isSignedIn() && isValidId(shopId) && isValidId(branchId) &&
+          isValidBranch(incoming(), shopId) &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'name', 'isDefault', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'name', 'address', 'phone', 'isDefault', 'createdAt', 'updatedAt']) &&
+          hasMatchingShopParent(incoming(), shopId);
+
+        allow update: if isSignedIn() && isValidId(shopId) && isValidId(branchId) &&
+          isValidBranch(incoming(), shopId) &&
+          request.auth.uid in existing().memberUids &&
+          incoming().shopId == existing().shopId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'phone', 'isDefault', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(shopId) && isValidId(branchId) &&
+          existing().ownerId == request.auth.uid &&
+          existing().isDefault == false;
+      }
+
+      // ---------- Stock Transfers (Immutable) ----------
+      match /stockTransfers/{transferId} {
+        allow get: if isSignedIn() && isValidId(shopId) && isValidId(transferId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids && resource.data.shopId == shopId;
+
+        allow create: if isSignedIn() && isValidId(shopId) && isValidId(transferId) &&
+          isValidStockTransfer(incoming(), shopId) &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'fromBranchId', 'fromBranchName', 'toBranchId', 'toBranchName', 'productId', 'productName', 'qty', 'actorName', 'status', 'createdAt']) &&
+          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'fromBranchId', 'fromBranchName', 'toBranchId', 'toBranchName', 'productId', 'productName', 'qty', 'notes', 'actorName', 'status', 'createdAt']) &&
+          hasMatchingShopParent(incoming(), shopId);
+
+        allow update, delete: if false;
+      }
+
+      // ---------- Product Batches & Expiry ----------
+      match /batches/{batchId} {
+        allow get: if isSignedIn() && isValidId(shopId) && isValidId(batchId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids && resource.data.shopId == shopId;
+
+        allow create: if isSignedIn() && isValidId(shopId) && isValidId(batchId) &&
+          isValidProductBatch(incoming(), shopId) &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'productId', 'productName', 'batchNumber', 'qty', 'purchasePrice', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'productId', 'productName', 'branchId', 'batchNumber', 'qty', 'purchasePrice', 'manufacturingDateMillis', 'expiryDateMillis', 'createdAt', 'updatedAt']) &&
+          hasMatchingShopParent(incoming(), shopId);
+
+        allow update: if isSignedIn() && isValidId(shopId) && isValidId(batchId) &&
+          isValidProductBatch(incoming(), shopId) &&
+          request.auth.uid in existing().memberUids &&
+          incoming().shopId == existing().shopId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['productId', 'productName', 'branchId', 'batchNumber', 'qty', 'purchasePrice', 'manufacturingDateMillis', 'expiryDateMillis', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(shopId) && isValidId(batchId) && request.auth.uid in existing().memberUids;
+      }
+
+      // ---------- Cash Drawer Entries (Immutable) ----------
+      match /cashDrawerEntries/{entryId} {
+        allow get: if isSignedIn() && isValidId(shopId) && isValidId(entryId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids && resource.data.shopId == shopId;
+
+        allow create: if isSignedIn() && isValidId(shopId) && isValidId(entryId) &&
+          isValidCashDrawerEntry(incoming(), shopId) &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['shopId', 'ownerId', 'memberUids', 'shiftId', 'type', 'amount', 'reason', 'actorName', 'createdAt']) &&
+          incoming().keys().hasOnly(['shopId', 'ownerId', 'memberUids', 'shiftId', 'type', 'amount', 'reason', 'actorName', 'createdAt']) &&
+          hasMatchingShopParent(incoming(), shopId);
+
+        allow update, delete: if false;
       }
 
       // ---------- Audit Logs (Immutable) ----------

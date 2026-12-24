@@ -40,7 +40,7 @@ private val PaperDivider = Color(0xFFD1D5DB)
 
 /**
  * Clean thermal-paper-style receipt preview showing the owner's logo, shop profile,
- * items, totals, thank-you footer, and subtle "System by ZELVO" branding at the bottom.
+ * BRN/TIN, items, totals, split payment breakdown, thank-you footer, and LankaPOS line.
  */
 @Composable
 fun ReceiptPreviewCard(
@@ -108,6 +108,12 @@ fun ReceiptPreviewCard(
                     fontSize = 11.sp,
                     textAlign = TextAlign.Center
                 )
+            }
+            if (shop.brn.isNotBlank()) {
+                Text(text = "BRN: ${shop.brn.trim()}", color = PaperMuted, fontSize = 10.sp, textAlign = TextAlign.Center)
+            }
+            if (shop.tin.isNotBlank()) {
+                Text(text = "TIN: ${shop.tin.trim()}", color = PaperMuted, fontSize = 10.sp, textAlign = TextAlign.Center)
             }
 
             Spacer(Modifier.height(8.dp))
@@ -179,13 +185,19 @@ fun ReceiptPreviewCard(
                     value = formatMoney(invoice.grandTotal, cur),
                     bold = true
                 )
-                val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
-                    .takeIf { it > 0.0 } ?: invoice.paidAmount
-                val paidLabel = when {
-                    invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0 -> "Cash Given"
-                    else -> "Paid (${invoice.paymentMethod})"
+                if (invoice.paymentMethod == "SPLIT") {
+                    if (invoice.cashPaid > 0.0) ReceiptMoneyRow("Cash", formatMoney(invoice.cashPaid, cur))
+                    if (invoice.cardPaid > 0.0) ReceiptMoneyRow("Card", formatMoney(invoice.cardPaid, cur))
+                    if (invoice.bankPaid > 0.0) ReceiptMoneyRow("Bank", formatMoney(invoice.bankPaid, cur))
+                } else {
+                    val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
+                        .takeIf { it > 0.0 } ?: invoice.paidAmount
+                    val paidLabel = when {
+                        invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0 -> "Cash Given"
+                        else -> "Paid (${invoice.paymentMethod})"
+                    }
+                    ReceiptMoneyRow(paidLabel, formatMoney(totalGiven, cur))
                 }
-                ReceiptMoneyRow(paidLabel, formatMoney(totalGiven, cur))
                 if (invoice.changeAmount > 0.0) {
                     ReceiptMoneyRow("Change", formatMoney(invoice.changeAmount, cur), bold = true)
                 }

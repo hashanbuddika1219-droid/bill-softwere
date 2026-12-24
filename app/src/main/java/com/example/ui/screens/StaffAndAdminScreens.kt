@@ -76,7 +76,8 @@ fun StaffAndAuditScreen(
     auditLogs: List<AuditLog>,
     isOwner: Boolean,
     onBack: () -> Unit,
-    onSaveStaff: (String?, String, String, String, StaffRole, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit
+    onSaveStaff: (String?, String, String, String, StaffRole, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onSaveStaffExtended: ((String?, String, String, String, StaffRole, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, String, Boolean, Double, Boolean) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     var tab by remember { mutableIntStateOf(0) }
@@ -99,7 +100,7 @@ fun StaffAndAuditScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (staff.isEmpty()) {
-                        item { EmptyStatePanel(Icons.Default.Group, strings.noData, "Add Managers, Cashiers, or Stock Managers with custom permissions.") }
+                        item { EmptyStatePanel(Icons.Default.Group, strings.noData, "Add Managers, Cashiers, Inventory Managers, or Custom roles with PIN login & permissions.") }
                     } else {
                         items(staff, key = { it.id }) { m ->
                             CleanCard {
@@ -107,18 +108,21 @@ fun StaffAndAuditScreen(
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Column {
                                             Text(m.name, style = MaterialTheme.typography.titleMedium)
-                                            Text(m.email, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                                            Text(m.email.ifBlank { if (m.pinHash.isNotBlank()) "PIN login enabled" else "Staff member" }, style = MaterialTheme.typography.labelSmall, color = InkSecondary)
                                         }
                                         StatusPill(StaffRole.safeValueOf(m.role).label, BrandTeal, BrandTealContainer)
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     val perms = buildList {
+                                        if (m.pinHash.isNotBlank()) add("PIN ✓")
+                                        if (m.canApplyDiscount) add("Disc ≤${m.maxDiscountPercent.toInt()}%")
                                         if (m.canOverridePrice) add("Price")
-                                        if (m.canCancelBills) add("Cancel")
+                                        if (m.canCancelBills) add("Cancel/Refund")
                                         if (m.canDeleteProducts) add("Delete")
                                         if (m.canManageStock) add("Stock")
                                         if (m.canViewReports) add("Reports")
                                         if (m.canManageExpenses) add("Expenses")
+                                        if (m.canManageSettings) add("Settings")
                                     }.joinToString(" • ")
                                     Text(perms.ifBlank { "Basic billing" }, style = MaterialTheme.typography.labelSmall, color = InkTertiary)
                                 }
@@ -165,13 +169,17 @@ fun StaffAndAuditScreen(
     if (showStaffDialog) {
         var name by remember { mutableStateOf("") }
         var email by remember { mutableStateOf("") }
+        var pin by remember { mutableStateOf("") }
         var role by remember { mutableStateOf(StaffRole.CASHIER) }
         var overridePrice by remember { mutableStateOf(false) }
+        var applyDiscount by remember { mutableStateOf(true) }
+        var maxDiscStr by remember { mutableStateOf("10") }
         var cancelBills by remember { mutableStateOf(false) }
         var deleteProds by remember { mutableStateOf(false) }
-        var manageStock by remember { mutableStateOf(true) }
+        var manageStock by remember { mutableStateOf(false) }
         var viewReports by remember { mutableStateOf(false) }
         var manageExp by remember { mutableStateOf(false) }
+        var manageSettings by remember { mutableStateOf(false) }
 
         AlertDialog(
             onDismissRequest = { showStaffDialog = false },
@@ -183,19 +191,37 @@ fun StaffAndAuditScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true)
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true)
+                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email (optional)") }, singleLine = true)
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pin = it },
+                        label = { Text("Quick Switch PIN (4–8 digits, encrypted)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(StaffRole.entries.filter { it != StaffRole.OWNER }) { r ->
                             FilterChip(selected = role == r, onClick = {
                                 role = r
                                 when (r) {
-                                    StaffRole.MANAGER -> { overridePrice = true; cancelBills = true; deleteProds = true; manageStock = true; viewReports = true; manageExp = true }
-                                    StaffRole.CASHIER -> { overridePrice = false; cancelBills = false; deleteProds = false; manageStock = false; viewReports = false; manageExp = false }
-                                    StaffRole.STOCK_MANAGER -> { overridePrice = false; cancelBills = false; deleteProds = false; manageStock = true; viewReports = true; manageExp = false }
+                                    StaffRole.MANAGER -> { overridePrice = true; applyDiscount = true; maxDiscStr = "100"; cancelBills = true; deleteProds = true; manageStock = true; viewReports = true; manageExp = true; manageSettings = true }
+                                    StaffRole.CASHIER -> { overridePrice = false; applyDiscount = true; maxDiscStr = "5"; cancelBills = false; deleteProds = false; manageStock = false; viewReports = false; manageExp = false; manageSettings = false }
+                                    StaffRole.STOCK_MANAGER -> { overridePrice = false; applyDiscount = false; maxDiscStr = "0"; cancelBills = false; deleteProds = false; manageStock = true; viewReports = true; manageExp = false; manageSettings = false }
+                                    StaffRole.CUSTOM -> {}
                                     else -> {}
                                 }
                             }, label = { Text(r.label) })
                         }
+                    }
+                    PermRow("Apply Discounts", applyDiscount) { applyDiscount = it }
+                    if (applyDiscount) {
+                        OutlinedTextField(
+                            value = maxDiscStr,
+                            onValueChange = { maxDiscStr = it },
+                            label = { Text("Max Discount %") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true
+                        )
                     }
                     PermRow("Override Selling Price", overridePrice) { overridePrice = it }
                     PermRow("Cancel / Return Bills", cancelBills) { cancelBills = it }
@@ -203,15 +229,25 @@ fun StaffAndAuditScreen(
                     PermRow("Manage Stock", manageStock) { manageStock = it }
                     PermRow("View Reports", viewReports) { viewReports = it }
                     PermRow("Manage Expenses", manageExp) { manageExp = it }
+                    PermRow("Manage Settings", manageSettings) { manageSettings = it }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onSaveStaff(null, name, email, "", role, overridePrice, cancelBills, deleteProds, manageStock, viewReports, manageExp)
+                        val maxDisc = (maxDiscStr.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)
+                        if (onSaveStaffExtended != null) {
+                            onSaveStaffExtended(
+                                null, name, email, "", role,
+                                overridePrice, cancelBills, deleteProds, manageStock, viewReports, manageExp,
+                                pin, applyDiscount, maxDisc, manageSettings
+                            )
+                        } else {
+                            onSaveStaff(null, name, email, "", role, overridePrice, cancelBills, deleteProds, manageStock, viewReports, manageExp)
+                        }
                         showStaffDialog = false
                     },
-                    enabled = name.isNotBlank()
+                    enabled = name.isNotBlank() && (pin.isEmpty() || pin.length in 4..8)
                 ) { Text(strings.save) }
             },
             dismissButton = { TextButton(onClick = { showStaffDialog = false }) { Text(strings.cancel) } }
@@ -234,12 +270,15 @@ fun ShiftsScreen(
     shifts: List<Shift>,
     onBack: () -> Unit,
     onOpenShift: (Double) -> Unit,
-    onCloseShift: (Shift, Double) -> Unit
+    onCloseShift: (Shift, Double) -> Unit,
+    drawerEntries: List<com.example.data.CashDrawerEntry> = emptyList(),
+    onRecordDrawerEntry: ((com.example.data.CashDrawerEntryType, Double, String) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val cur = shop.currency
     var openingStr by remember { mutableStateOf("0") }
     var closingStr by remember { mutableStateOf("") }
+    var drawerDialogType by remember { mutableStateOf<com.example.data.CashDrawerEntryType?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         SubScreenHeader(strings.shiftsAndDrawer, onBack)
@@ -265,11 +304,29 @@ fun ShiftsScreen(
                                 modifier = Modifier.fillMaxWidth().height(50.dp)
                             ) { Text(strings.openShift) }
                         } else {
-                            val expected = openShift.openingCash + openShift.cashSales
+                            val expected = com.example.util.MoneyUtils.roundMoney(
+                                (openShift.openingCash + openShift.cashSales + openShift.cashIn - openShift.cashOut - openShift.refundTotal)
+                                    .coerceAtLeast(0.0)
+                            )
                             Text("Active Shift • ${openShift.cashierName}", style = MaterialTheme.typography.titleMedium)
                             Text("${strings.openingCash}: ${formatMoney(openShift.openingCash, cur)}", color = InkSecondary)
-                            Text("Cash Sales: ${formatMoney(openShift.cashSales, cur)}", color = BrandTeal)
-                            Text("${strings.expectedCash}: ${formatMoney(expected, cur)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            Text("Cash Sales: +${formatMoney(openShift.cashSales, cur)}", color = StatusSuccess)
+                            if (openShift.cashIn > 0.0) Text("${strings.cashIn}: +${formatMoney(openShift.cashIn, cur)}", color = StatusSuccess)
+                            if (openShift.cashOut > 0.0) Text("${strings.cashOut}: -${formatMoney(openShift.cashOut, cur)}", color = StatusDanger)
+                            if (openShift.refundTotal > 0.0) Text("Cash Refunds: -${formatMoney(openShift.refundTotal, cur)}", color = StatusDanger)
+                            Text("${strings.expectedCash}: ${formatMoney(expected, cur)}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = BrandTeal)
+                            if (onRecordDrawerEntry != null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { drawerDialogType = com.example.data.CashDrawerEntryType.CASH_IN },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("+ ${strings.cashIn}") }
+                                    OutlinedButton(
+                                        onClick = { drawerDialogType = com.example.data.CashDrawerEntryType.CASH_OUT },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("- ${strings.cashOut}") }
+                                }
+                            }
                             OutlinedTextField(
                                 value = closingStr,
                                 onValueChange = { closingStr = it },
@@ -286,6 +343,31 @@ fun ShiftsScreen(
                     }
                 }
             }
+            if (drawerEntries.isNotEmpty()) {
+                item {
+                    Text("Drawer Cash In / Out Log", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = InkSecondary)
+                }
+                items(drawerEntries.take(20), key = { it.id }) { e ->
+                    val isIn = e.type == com.example.data.CashDrawerEntryType.CASH_IN.name || e.type == com.example.data.CashDrawerEntryType.OPENING.name
+                    CleanCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(e.reason.ifBlank { e.type }, style = MaterialTheme.typography.titleSmall)
+                                Text("${e.actorName} • ${formatDateTime(e.createdAt?.toDate())}", style = MaterialTheme.typography.labelSmall, color = InkTertiary)
+                            }
+                            Text(
+                                text = (if (isIn) "+" else "-") + formatMoney(e.amount, cur),
+                                color = if (isIn) StatusSuccess else StatusDanger,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+            }
             if (shifts.isEmpty()) {
                 item { EmptyStatePanel(Icons.Default.PointOfSale, strings.noData, "Open a shift to track cash drawer balances accurately.") }
             } else {
@@ -296,9 +378,21 @@ fun ShiftsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(Modifier.weight(1f)) {
                                 Text(s.cashierName, style = MaterialTheme.typography.titleSmall)
                                 Text("Open: ${formatMoney(s.openingCash, cur)} • Sales: ${formatMoney(s.cashSales, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
+                                if (s.status == "CLOSED") {
+                                    val varText = when {
+                                        s.variance < -0.01 -> "Shortage ${formatMoney(-s.variance, cur)}"
+                                        s.variance > 0.01 -> "Excess ${formatMoney(s.variance, cur)}"
+                                        else -> "Balanced"
+                                    }
+                                    Text(
+                                        "Expected: ${formatMoney(s.expectedCash ?: 0.0, cur)} • Counted: ${formatMoney(s.closingCash ?: 0.0, cur)} • $varText",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (s.variance < -0.01) StatusDanger else if (s.variance > 0.01) com.example.ui.theme.StatusWarning else StatusSuccess
+                                    )
+                                }
                                 Text(formatDateTime(s.openedAt?.toDate()), style = MaterialTheme.typography.labelSmall, color = InkTertiary)
                             }
                             StatusPill(
@@ -311,6 +405,45 @@ fun ShiftsScreen(
                 }
             }
         }
+    }
+
+    drawerDialogType?.let { dType ->
+        var amtStr by remember { mutableStateOf("") }
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { drawerDialogType = null },
+            title = { Text(if (dType == com.example.data.CashDrawerEntryType.CASH_IN) strings.cashIn else strings.cashOut) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = amtStr,
+                        onValueChange = { amtStr = it },
+                        label = { Text("Amount ($cur)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Reason") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amt = amtStr.toDoubleOrNull() ?: 0.0
+                        if (amt > 0.0) {
+                            onRecordDrawerEntry?.invoke(dType, amt, reason.ifBlank { dType.name })
+                            drawerDialogType = null
+                        }
+                    },
+                    enabled = (amtStr.toDoubleOrNull() ?: 0.0) > 0.0
+                ) { Text(strings.save) }
+            },
+            dismissButton = { TextButton(onClick = { drawerDialogType = null }) { Text(strings.cancel) } }
+        )
     }
 }
 

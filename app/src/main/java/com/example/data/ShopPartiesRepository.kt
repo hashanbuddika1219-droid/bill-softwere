@@ -37,10 +37,12 @@ suspend fun SmartShopRepository.saveCustomer(
     name: String,
     phone: String,
     address: String,
-    creditLimit: Double
+    creditLimit: Double,
+    discountPercent: Double = 0.0
 ): Result<Unit> = runSafeWrite("shops/${shop.id}/customers") {
     val id = existingId?.takeIf { it.isNotBlank() } ?: newId("cust")
     val ref = db.collection("shops").document(shop.id).collection("customers").document(id)
+    val safeDisc = discountPercent.coerceIn(0.0, 100.0)
     if (existingId.isNullOrBlank()) {
         ref.set(
             mapOf(
@@ -51,6 +53,7 @@ suspend fun SmartShopRepository.saveCustomer(
                 "phone" to phone.trim().take(40),
                 "address" to address.trim().take(300),
                 "creditLimit" to creditLimit.coerceAtLeast(0.0),
+                "discountPercent" to safeDisc,
                 "totalPurchases" to 0.0,
                 "totalPaid" to 0.0,
                 "outstandingBalance" to 0.0,
@@ -65,6 +68,7 @@ suspend fun SmartShopRepository.saveCustomer(
                 "phone" to phone.trim().take(40),
                 "address" to address.trim().take(300),
                 "creditLimit" to creditLimit.coerceAtLeast(0.0),
+                "discountPercent" to safeDisc,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -650,31 +654,43 @@ suspend fun SmartShopRepository.saveStaffMember(
     canDeleteProducts: Boolean,
     canManageStock: Boolean,
     canViewReports: Boolean,
-    canManageExpenses: Boolean
+    canManageExpenses: Boolean,
+    pinHash: String? = null,
+    pinSalt: String? = null,
+    canApplyDiscount: Boolean = true,
+    maxDiscountPercent: Double = if (role == StaffRole.OWNER || role == StaffRole.MANAGER) 100.0 else 10.0,
+    canManageSettings: Boolean = (role == StaffRole.OWNER || role == StaffRole.MANAGER),
+    active: Boolean = true
 ): Result<Unit> = runSafeWrite("shops/${shop.id}/staff") { uid ->
     val id = existingId?.takeIf { it.isNotBlank() } ?: newId("staff")
     val ref = db.collection("shops").document(shop.id).collection("staff").document(id)
-    val base = mapOf(
+    val base = mutableMapOf<String, Any>(
         "name" to name.trim().take(120),
         "email" to email.trim().take(200),
         "userUid" to userUid.trim().take(128),
         "role" to role.name,
         "canOverridePrice" to canOverridePrice,
+        "canApplyDiscount" to canApplyDiscount,
+        "maxDiscountPercent" to maxDiscountPercent.coerceIn(0.0, 100.0),
         "canCancelBills" to canCancelBills,
         "canDeleteProducts" to canDeleteProducts,
         "canManageStock" to canManageStock,
         "canViewReports" to canViewReports,
         "canManageExpenses" to canManageExpenses,
+        "canManageSettings" to canManageSettings,
+        "active" to active,
         "updatedAt" to FieldValue.serverTimestamp()
     )
+    if (!pinHash.isNullOrBlank() && !pinSalt.isNullOrBlank()) {
+        base["pinHash"] = pinHash
+        base["pinSalt"] = pinSalt
+    }
     if (existingId.isNullOrBlank()) {
-        val full = base.toMutableMap().apply {
-            put("shopId", shop.id)
-            put("ownerId", shop.ownerId)
-            put("memberUids", shop.memberUids)
-            put("createdAt", FieldValue.serverTimestamp())
-        }
-        ref.set(full).await()
+        base["shopId"] = shop.id
+        base["ownerId"] = shop.ownerId
+        base["memberUids"] = shop.memberUids
+        base["createdAt"] = FieldValue.serverTimestamp()
+        ref.set(base).await()
     } else {
         ref.update(base).await()
     }
@@ -724,18 +740,32 @@ suspend fun SmartShopRepository.closeShift(
     shift: Shift,
     closingCash: Double
 ): Result<Unit> = runSafeWrite("shops/${shop.id}/shifts/${shift.id}") { uid ->
-    val expected = shift.openingCash + shift.cashSales
+    val expected = com.example.util.MoneyUtils.roundMoney(
+        (shift.openingCash + shift.cashSales + shift.cashIn - shift.cashOut - shift.refundTotal)
+            .coerceAtLeast(0.0)
+    )
+    val counted = com.example.util.MoneyUtils.roundMoney(closingCash.coerceAtLeast(0.0))
+    val variance = com.example.util.MoneyUtils.subtract(counted, expected)
     db.collection("shops").document(shop.id).collection("shifts").document(shift.id)
         .update(
             mapOf(
                 "status" to "CLOSED",
-                "closingCash" to closingCash.coerceAtLeast(0.0),
+                "closingCash" to counted,
                 "expectedCash" to expected,
+                "variance" to variance,
                 "closedAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
-    appendAuditLog(shop, uid, "SHIFT_CLOSED", "Expected ${"%.2f".format(expected)}, Counted ${"%.2f".format(closingCash)}")
+    val varLabel = when {
+        variance < -0.01 -> "Shortage ${com.example.util.MoneyUtils.formatAmount(-variance)}"
+        variance > 0.01 -> "Excess ${com.example.util.MoneyUtils.formatAmount(variance)}"
+        else -> "Balanced"
+    }
+    appendAuditLog(
+        shop, uid, "SHIFT_CLOSED",
+        "Expected ${com.example.util.MoneyUtils.formatAmount(expected)}, Counted ${com.example.util.MoneyUtils.formatAmount(counted)} ($varLabel)"
+    )
 }
 
 fun SmartShopRepository.observeAuditLogs(shopId: String): Flow<List<AuditLog>> = flow {

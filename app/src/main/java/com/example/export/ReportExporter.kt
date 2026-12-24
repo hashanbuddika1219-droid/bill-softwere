@@ -108,7 +108,8 @@ object ReportExporter {
 
     fun exportInvoicePdf(context: Context, shop: Shop, invoice: Invoice): Result<Unit> = try {
         val cur = shop.currency
-        val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("Asia/Colombo") }
             .format(invoice.createdAt?.toDate() ?: Date())
         val doc = PdfDocument()
         val pageWidth = 420
@@ -122,7 +123,7 @@ object ReportExporter {
             val ratio = minOf(maxW / src.width, maxH / src.height, 1f)
             (src.height * ratio).toInt() + 12
         } ?: 0
-        val pageHeight = maxOf(560, 320 + logoH + items.size * 34)
+        val pageHeight = maxOf(560, 340 + logoH + items.size * 34)
         val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create())
         val canvas = page.canvas
         canvas.drawColor(Color.WHITE)
@@ -177,7 +178,7 @@ object ReportExporter {
         }
 
         val cx = pageWidth / 2f
-        canvas.drawText(shop.name.ifBlank { "ZELVO" }, cx, y, shopTitlePaint)
+        canvas.drawText(shop.name.ifBlank { "LankaPOS" }, cx, y, shopTitlePaint)
         y += 16f
         if (shop.receiptHeader.isNotBlank() && shop.receiptHeader.trim() != shop.name.trim()) {
             canvas.drawText(shop.receiptHeader.trim(), cx, y, centerMuted)
@@ -190,6 +191,14 @@ object ReportExporter {
         if (shop.phone.isNotBlank()) {
             canvas.drawText("Tel: ${shop.phone.trim()}", cx, y, centerMuted)
             y += 13f
+        }
+        if (shop.brn.isNotBlank()) {
+            canvas.drawText("BRN: ${shop.brn.trim()}", cx, y, centerMuted)
+            y += 12f
+        }
+        if (shop.tin.isNotBlank()) {
+            canvas.drawText("TIN: ${shop.tin.trim()}", cx, y, centerMuted)
+            y += 12f
         }
 
         y += 4f

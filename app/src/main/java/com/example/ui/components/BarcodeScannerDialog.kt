@@ -91,7 +91,17 @@ fun BarcodeScannerDialog(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    val currentPaused by androidx.compose.runtime.rememberUpdatedState(paused)
+    val currentContinuous by androidx.compose.runtime.rememberUpdatedState(continuousMode)
+    val currentOnBarcodeDetected by androidx.compose.runtime.rememberUpdatedState(onBarcodeDetected)
+    val currentOnDismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
+
+    val lastScannedRef = remember { java.util.concurrent.atomic.AtomicReference("") }
+    val lastScanTimeRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
+    val dismissedOnce = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
     var torchEnabled by remember { mutableStateOf(false) }
+    var zoomedIn by remember { mutableStateOf(false) }
     var manualBarcode by remember { mutableStateOf("") }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var lastScanned by remember { mutableStateOf("") }
@@ -159,6 +169,13 @@ fun BarcodeScannerDialog(
         }
     }
 
+    LaunchedEffect(zoomedIn, boundCamera) {
+        try {
+            boundCamera?.cameraControl?.setZoomRatio(if (zoomedIn) 2.0f else 1.0f)
+        } catch (_: Exception) {
+        }
+    }
+
     val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember {
         val options = BarcodeScannerOptions.Builder()
@@ -169,7 +186,13 @@ fun BarcodeScannerDialog(
                 Barcode.FORMAT_UPC_E,
                 Barcode.FORMAT_CODE_128,
                 Barcode.FORMAT_CODE_39,
-                Barcode.FORMAT_QR_CODE
+                Barcode.FORMAT_CODE_93,
+                Barcode.FORMAT_ITF,
+                Barcode.FORMAT_CODABAR,
+                Barcode.FORMAT_QR_CODE,
+                Barcode.FORMAT_DATA_MATRIX,
+                Barcode.FORMAT_PDF417,
+                Barcode.FORMAT_AZTEC
             )
             .build()
         BarcodeScanning.getClient(options)
@@ -208,8 +231,13 @@ fun BarcodeScannerDialog(
                         Spacer(Modifier.width(8.dp))
                         Text(strings.scanBarcode, style = MaterialTheme.typography.titleLarge)
                     }
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         if (hasCameraPermission) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { zoomedIn = !zoomedIn }
+                            ) {
+                                Text(if (zoomedIn) "2×" else "1×")
+                            }
                             IconButton(onClick = { torchEnabled = !torchEnabled }) {
                                 Icon(
                                     if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
@@ -239,6 +267,7 @@ fun BarcodeScannerDialog(
                             modifier = Modifier.fillMaxSize(),
                             factory = { ctx ->
                                 val previewView = PreviewView(ctx)
+                                val mainExecutor = ContextCompat.getMainExecutor(ctx)
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                 cameraProviderFuture.addListener({
                                     try {
@@ -252,23 +281,27 @@ fun BarcodeScannerDialog(
                                             .build()
                                         analysis.setAnalyzer(analyzerExecutor) { imageProxy ->
                                             val mediaImage = imageProxy.image
-                                            if (mediaImage != null) {
+                                            if (mediaImage != null && !currentPaused) {
                                                 val inputImage = InputImage.fromMediaImage(
                                                     mediaImage,
                                                     imageProxy.imageInfo.rotationDegrees
                                                 )
                                                 scanner.process(inputImage)
-                                                    .addOnSuccessListener { barcodes ->
-                                                        val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                                        if (value != null && !paused) {
+                                                    .addOnSuccessListener(mainExecutor) { barcodes ->
+                                                        val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue?.trim()
+                                                        if (value != null && !currentPaused) {
                                                             val now = System.currentTimeMillis()
-                                                            if (value != lastScanned || now - lastScanTime > 1800L) {
+                                                            val prev = lastScannedRef.get()
+                                                            val prevTime = lastScanTimeRef.get()
+                                                            if (value != prev || now - prevTime > 1800L) {
+                                                                lastScannedRef.set(value)
+                                                                lastScanTimeRef.set(now)
                                                                 lastScanned = value
                                                                 lastScanTime = now
                                                                 triggerScanFeedback()
-                                                                onBarcodeDetected(value)
-                                                                if (!continuousMode) {
-                                                                    onDismiss()
+                                                                currentOnBarcodeDetected(value)
+                                                                if (!currentContinuous && dismissedOnce.compareAndSet(false, true)) {
+                                                                    currentOnDismiss()
                                                                 }
                                                             }
                                                         }
@@ -290,7 +323,7 @@ fun BarcodeScannerDialog(
                                     } catch (e: Exception) {
                                         cameraError = e.localizedMessage ?: "Camera unavailable"
                                     }
-                                }, ContextCompat.getMainExecutor(ctx))
+                                }, mainExecutor)
                                 previewView
                             }
                         )

@@ -28,25 +28,38 @@ import com.example.data.SubscriptionPlan
 import com.example.data.SubscriptionStatus
 import com.example.data.Supplier
 import com.example.data.addExpense
+import com.example.data.bulkImportProducts
 import com.example.data.closeShift
 import com.example.data.confirmPurchaseAtomic
+import com.example.data.createPurchaseOrder
+import com.example.data.deleteBranch
 import com.example.data.deleteCustomer
 import com.example.data.deleteExpense
+import com.example.data.deleteProductBatch
 import com.example.data.deleteSupplier
 import com.example.data.observeAuditLogs
+import com.example.data.observeBatches
+import com.example.data.observeBranches
+import com.example.data.observeCashDrawerEntries
 import com.example.data.observeCustomers
 import com.example.data.observeExpenses
 import com.example.data.observeLedgerEntries
 import com.example.data.observePurchases
 import com.example.data.observeShifts
 import com.example.data.observeStaff
+import com.example.data.observeStockTransfers
 import com.example.data.observeSuppliers
 import com.example.data.openShift
 import com.example.data.payPurchaseBalance
+import com.example.data.receivePurchaseOrderAtomic
+import com.example.data.recordCashDrawerEntryAtomic
 import com.example.data.recordCustomerPayment
+import com.example.data.recordStockTransferAtomic
 import com.example.data.recordSupplierPayment
 import com.example.data.returnPurchaseAtomic
+import com.example.data.saveBranch
 import com.example.data.saveCustomer
+import com.example.data.saveProductBatch
 import com.example.data.saveStaffMember
 import com.example.data.saveSupplier
 import com.example.localization.AppLanguage
@@ -114,27 +127,59 @@ data class StaffPermissions(
     val isOwner: Boolean = true,
     val role: StaffRole = StaffRole.OWNER,
     val canOverridePrice: Boolean = true,
+    val canApplyDiscount: Boolean = true,
+    val maxDiscountPercent: Double = 100.0,
     val canCancelBills: Boolean = true,
     val canDeleteProducts: Boolean = true,
     val canManageStock: Boolean = true,
     val canViewReports: Boolean = true,
-    val canManageExpenses: Boolean = true
+    val canManageExpenses: Boolean = true,
+    val canManageSettings: Boolean = true
 )
 
 data class CartState(
     val items: List<BillLineItem> = emptyList(),
     val billDiscount: Double = 0.0,
+    val billDiscountIsPercent: Boolean = false,
+    val billDiscountPercent: Double = 0.0,
     val selectedCustomer: Customer? = null,
     val useWholesalePrice: Boolean = false,
-    val resumedHeldBillId: String? = null
+    val resumedHeldBillId: String? = null,
+    val exchangeRefInvoiceId: String = "",
+    val exchangeCreditAmount: Double = 0.0
 ) {
-    val subtotal: Double get() = items.sumOf { it.qty * it.unitPrice }
-    val itemDiscountTotal: Double get() = items.sumOf { it.discount }
-    val netBeforeTax: Double get() = (subtotal - itemDiscountTotal - billDiscount).coerceAtLeast(0.0)
-    fun taxAmount(taxRate: Double): Double = if (taxRate <= 0.0) 0.0 else netBeforeTax * (taxRate / 100.0)
-    fun grandTotal(taxRate: Double): Double = netBeforeTax + taxAmount(taxRate)
-    val totalCost: Double get() = items.sumOf { it.qty * it.purchasePrice }
-    fun profit(taxRate: Double): Double = netBeforeTax - totalCost
+    val subtotal: Double
+        get() = com.example.util.MoneyUtils.sumCents(
+            items.map { com.example.util.MoneyUtils.multiply(it.qty, it.unitPrice) }
+        )
+    val itemDiscountTotal: Double
+        get() = com.example.util.MoneyUtils.sumCents(items.map { it.discount })
+    val effectiveBillDiscount: Double
+        get() {
+            val base = com.example.util.MoneyUtils.subtract(subtotal, itemDiscountTotal).coerceAtLeast(0.0)
+            return if (billDiscountIsPercent) {
+                com.example.util.MoneyUtils.computeDiscountAmount(base, billDiscountPercent, isPercent = true)
+            } else {
+                com.example.util.MoneyUtils.computeDiscountAmount(base, billDiscount, isPercent = false)
+            }
+        }
+    val netBeforeTax: Double
+        get() = com.example.util.MoneyUtils.subtract(
+            com.example.util.MoneyUtils.subtract(subtotal, itemDiscountTotal),
+            effectiveBillDiscount
+        ).coerceAtLeast(0.0)
+    fun taxAmount(taxRate: Double): Double =
+        if (taxRate <= 0.0) 0.0 else com.example.util.MoneyUtils.percentageAmount(netBeforeTax, taxRate)
+    fun grandTotal(taxRate: Double): Double {
+        val gross = com.example.util.MoneyUtils.add(netBeforeTax, taxAmount(taxRate))
+        return com.example.util.MoneyUtils.subtract(gross, exchangeCreditAmount).coerceAtLeast(0.0)
+    }
+    val totalCost: Double
+        get() = com.example.util.MoneyUtils.sumCents(
+            items.map { com.example.util.MoneyUtils.multiply(it.qty, it.purchasePrice) }
+        )
+    fun profit(taxRate: Double): Double =
+        com.example.util.MoneyUtils.computeProfit(netBeforeTax, totalCost)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -148,11 +193,27 @@ class SmartShopViewModel(
 
     val isSuperAdmin: Boolean = currentUserEmail.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
 
+    private val checkoutInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val _isCheckingOut = MutableStateFlow(false)
+    val isCheckingOut: StateFlow<Boolean> = _isCheckingOut.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private val _activeShopId = MutableStateFlow("")
     val activeShopId: StateFlow<String> = _activeShopId.asStateFlow()
+
+    private val _activeBranchId = MutableStateFlow("")
+    val activeBranchId: StateFlow<String> = _activeBranchId.asStateFlow()
+
+    private val _activeStaffOverride = MutableStateFlow<StaffMember?>(null)
+    val activeStaffOverride: StateFlow<StaffMember?> = _activeStaffOverride.asStateFlow()
+
+    private val _isAppLocked = MutableStateFlow(false)
+    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+
+    private val _lastSyncedAtMillis = MutableStateFlow(0L)
+    val lastSyncedAtMillis: StateFlow<Long> = _lastSyncedAtMillis.asStateFlow()
 
     private val _shopsError = MutableStateFlow<String?>(null)
     val shopsError: StateFlow<String?> = _shopsError.asStateFlow()
@@ -170,6 +231,21 @@ class SmartShopViewModel(
     val confirmScanMode: StateFlow<Boolean> = _confirmScanMode.asStateFlow()
 
     private val _shopsRetryTrigger = MutableStateFlow(0)
+
+    val darkMode: StateFlow<Boolean> = preferences.darkModeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val lockEnabled: StateFlow<Boolean> = preferences.lockEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val autoLockMinutes: StateFlow<Int> = preferences.autoLockMinutesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 5)
+
+    val ownerPinHash: StateFlow<String> = preferences.ownerPinHashFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    val ownerPinSalt: StateFlow<String> = preferences.ownerPinSaltFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
 
     val language: StateFlow<AppLanguage> = preferences.languageFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppLanguage.ENGLISH)
@@ -244,6 +320,20 @@ class SmartShopViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
     val products: StateFlow<List<Product>> = shopStream { repository.observeProducts(it) }
+    val barcodeIndex: StateFlow<Map<String, Product>> = products
+        .map { list ->
+            buildMap(list.size * 2) {
+                for (p in list) {
+                    if (p.barcode.isNotBlank()) put(p.barcode.trim().lowercase(java.util.Locale.US), p)
+                    if (p.sku.isNotBlank()) putIfAbsent(p.sku.trim().lowercase(java.util.Locale.US), p)
+                    for (extra in p.extraBarcodes) {
+                        if (extra.isNotBlank()) putIfAbsent(extra.trim().lowercase(java.util.Locale.US), p)
+                    }
+                }
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
     val stockMovements: StateFlow<List<StockMovement>> = shopStream { repository.observeStockMovements(it) }
     val invoices: StateFlow<List<Invoice>> = shopStream { repository.observeInvoices(it) }
     val invoiceCount: StateFlow<Int> = invoices
@@ -259,28 +349,62 @@ class SmartShopViewModel(
     val staff: StateFlow<List<StaffMember>> = shopStream { repository.observeStaff(it) }
     val shifts: StateFlow<List<Shift>> = shopStream { repository.observeShifts(it) }
     val auditLogs: StateFlow<List<AuditLog>> = shopStream { repository.observeAuditLogs(it) }
+    val branches: StateFlow<List<com.example.data.Branch>> = shopStream { repository.observeBranches(it) }
+    val batches: StateFlow<List<com.example.data.ProductBatch>> = shopStream { repository.observeBatches(it) }
+    val stockTransfers: StateFlow<List<com.example.data.StockTransfer>> = shopStream { repository.observeStockTransfers(it) }
+    val cashDrawerEntries: StateFlow<List<com.example.data.CashDrawerEntry>> = shopStream { repository.observeCashDrawerEntries(it) }
+
+    val activeBranch: StateFlow<com.example.data.Branch?> = combine(branches, _activeBranchId) { list, id ->
+        list.firstOrNull { it.id == id } ?: list.firstOrNull { it.isDefault } ?: list.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val openShift: StateFlow<Shift?> = shifts
         .map { list -> list.firstOrNull { it.status == "OPEN" } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
-    val permissions: StateFlow<StaffPermissions> = combine(activeShop, staff) { shop, list ->
-        if (shop == null || shop.ownerId == currentUserId) {
+    val activeCashierName: StateFlow<String> = _activeStaffOverride
+        .map { it?.name?.ifBlank { currentUserName } ?: currentUserName.ifBlank { currentUserEmail.substringBefore("@") } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), currentUserName.ifBlank { "Owner" })
+
+    val permissions: StateFlow<StaffPermissions> = combine(activeShop, staff, _activeStaffOverride) { shop, list, override ->
+        if (override != null) {
+            StaffPermissions(
+                isOwner = override.role == StaffRole.OWNER.name,
+                role = StaffRole.safeValueOf(override.role),
+                canOverridePrice = override.canOverridePrice,
+                canApplyDiscount = override.canApplyDiscount,
+                maxDiscountPercent = override.maxDiscountPercent,
+                canCancelBills = override.canCancelBills,
+                canDeleteProducts = override.canDeleteProducts,
+                canManageStock = override.canManageStock,
+                canViewReports = override.canViewReports,
+                canManageExpenses = override.canManageExpenses,
+                canManageSettings = override.canManageSettings
+            )
+        } else if (shop == null || shop.ownerId == currentUserId) {
             StaffPermissions()
         } else {
             val match = list.firstOrNull { it.userUid == currentUserId || it.email.equals(currentUserEmail, true) }
             if (match == null) {
-                StaffPermissions(isOwner = false, role = StaffRole.CASHIER, canOverridePrice = false, canCancelBills = false, canDeleteProducts = false, canManageStock = true, canViewReports = false, canManageExpenses = false)
+                StaffPermissions(
+                    isOwner = false, role = StaffRole.CASHIER, canOverridePrice = false,
+                    canApplyDiscount = true, maxDiscountPercent = 5.0,
+                    canCancelBills = false, canDeleteProducts = false, canManageStock = true,
+                    canViewReports = false, canManageExpenses = false, canManageSettings = false
+                )
             } else {
                 StaffPermissions(
                     isOwner = match.role == StaffRole.OWNER.name,
                     role = StaffRole.safeValueOf(match.role),
                     canOverridePrice = match.canOverridePrice,
+                    canApplyDiscount = match.canApplyDiscount,
+                    maxDiscountPercent = match.maxDiscountPercent,
                     canCancelBills = match.canCancelBills,
                     canDeleteProducts = match.canDeleteProducts,
                     canManageStock = match.canManageStock,
                     canViewReports = match.canViewReports,
-                    canManageExpenses = match.canManageExpenses
+                    canManageExpenses = match.canManageExpenses,
+                    canManageSettings = match.canManageSettings
                 )
             }
         }
@@ -507,24 +631,24 @@ class SmartShopViewModel(
         val safeDisc = com.example.ui.components.UnitUtils.roundMoney(discountAmount.coerceAtLeast(0.0))
         val cleanUnit = com.example.ui.components.UnitUtils.normalizeUnit(product.unit)
         _cart.updateValue { current ->
-            val defaultPrice = if (current.useWholesalePrice && product.wholesalePrice > 0.0) {
-                product.wholesalePrice
-            } else {
-                product.sellingPrice
-            }
-            val finalPrice = (unitPriceOverride ?: defaultPrice).coerceAtLeast(0.0)
             val existingIdx = current.items.indexOfFirst { it.productId == product.id }
+            val projectedQty = if (existingIdx >= 0) {
+                com.example.ui.components.UnitUtils.roundQty(current.items[existingIdx].qty + safeQty)
+            } else safeQty
+            val useWsTier = (current.useWholesalePrice || (product.wholesaleMinQty > 0.0 && projectedQty >= product.wholesaleMinQty)) &&
+                product.wholesalePrice > 0.0
+            val defaultPrice = if (useWsTier) product.wholesalePrice else product.sellingPrice
+            val finalPrice = com.example.util.MoneyUtils.roundMoney((unitPriceOverride ?: defaultPrice).coerceAtLeast(0.0))
             val updated = if (existingIdx >= 0) {
                 current.items.mapIndexed { idx, line ->
                     if (idx == existingIdx) {
-                        val newQty = com.example.ui.components.UnitUtils.roundQty(line.qty + safeQty)
-                        val newDisc = com.example.ui.components.UnitUtils.roundMoney(line.discount + safeDisc)
+                        val newDisc = com.example.util.MoneyUtils.add(line.discount, safeDisc)
                         line.copy(
                             unit = cleanUnit,
-                            qty = newQty,
+                            qty = projectedQty,
                             unitPrice = finalPrice,
                             discount = newDisc,
-                            total = com.example.ui.components.UnitUtils.roundMoney((newQty * finalPrice - newDisc).coerceAtLeast(0.0))
+                            total = com.example.util.MoneyUtils.lineTotal(projectedQty, finalPrice, newDisc)
                         )
                     } else line
                 }
@@ -538,7 +662,7 @@ class SmartShopViewModel(
                     purchasePrice = product.purchasePrice,
                     unitPrice = finalPrice,
                     discount = safeDisc,
-                    total = com.example.ui.components.UnitUtils.roundMoney((safeQty * finalPrice - safeDisc).coerceAtLeast(0.0))
+                    total = com.example.util.MoneyUtils.lineTotal(safeQty, finalPrice, safeDisc)
                 )
             }
             current.copy(items = updated)
@@ -574,9 +698,12 @@ class SmartShopViewModel(
     fun handleBarcodeScanned(code: String) {
         val clean = code.trim()
         if (clean.isEmpty()) return
-        val match = products.value.firstOrNull {
-            it.barcode.equals(clean, ignoreCase = true) || it.sku.equals(clean, ignoreCase = true)
-        }
+        val match = barcodeIndex.value[clean.lowercase(java.util.Locale.US)]
+            ?: products.value.firstOrNull {
+                it.barcode.equals(clean, ignoreCase = true) ||
+                    it.sku.equals(clean, ignoreCase = true) ||
+                    it.extraBarcodes.any { e -> e.equals(clean, ignoreCase = true) }
+            }
         if (match != null) {
             if (_confirmScanMode.value) {
                 _scannedProductPrompt.value = match
@@ -598,7 +725,7 @@ class SmartShopViewModel(
                     if (i == index) {
                         line.copy(
                             qty = rounded,
-                            total = com.example.ui.components.UnitUtils.roundMoney((rounded * line.unitPrice - line.discount).coerceAtLeast(0.0))
+                            total = com.example.util.MoneyUtils.lineTotal(rounded, line.unitPrice, line.discount)
                         )
                     } else line
                 }
@@ -611,12 +738,12 @@ class SmartShopViewModel(
         _cart.updateValue { current ->
             val updated = current.items.mapIndexed { i, line ->
                 if (i == index) {
-                    val safePrice = newPrice.coerceAtLeast(0.0)
-                    val safeDisc = com.example.ui.components.UnitUtils.roundMoney(newDiscount.coerceAtLeast(0.0))
+                    val safePrice = com.example.util.MoneyUtils.roundMoney(newPrice.coerceAtLeast(0.0))
+                    val safeDisc = com.example.util.MoneyUtils.roundMoney(newDiscount.coerceAtLeast(0.0))
                     line.copy(
                         unitPrice = safePrice,
                         discount = safeDisc,
-                        total = com.example.ui.components.UnitUtils.roundMoney((line.qty * safePrice - safeDisc).coerceAtLeast(0.0))
+                        total = com.example.util.MoneyUtils.lineTotal(line.qty, safePrice, safeDisc)
                     )
                 } else line
             }
@@ -632,13 +759,13 @@ class SmartShopViewModel(
             } else {
                 current.items.mapIndexed { i, line ->
                     if (i == index) {
-                        val safePrice = newPrice.coerceAtLeast(0.0)
-                        val safeDisc = com.example.ui.components.UnitUtils.roundMoney(newDiscount.coerceAtLeast(0.0))
+                        val safePrice = com.example.util.MoneyUtils.roundMoney(newPrice.coerceAtLeast(0.0))
+                        val safeDisc = com.example.util.MoneyUtils.roundMoney(newDiscount.coerceAtLeast(0.0))
                         line.copy(
                             qty = rounded,
                             unitPrice = safePrice,
                             discount = safeDisc,
-                            total = com.example.ui.components.UnitUtils.roundMoney((rounded * safePrice - safeDisc).coerceAtLeast(0.0))
+                            total = com.example.util.MoneyUtils.lineTotal(rounded, safePrice, safeDisc)
                         )
                     } else line
                 }
@@ -648,11 +775,49 @@ class SmartShopViewModel(
     }
 
     fun setBillDiscount(discount: Double) {
-        _cart.updateValue { it.copy(billDiscount = discount.coerceAtLeast(0.0)) }
+        setBillDiscountWithMode(discount, isPercent = false)
+    }
+
+    fun setBillDiscountWithMode(value: Double, isPercent: Boolean) {
+        val perms = permissions.value
+        val curCart = _cart.value
+        val base = com.example.util.MoneyUtils.subtract(curCart.subtotal, curCart.itemDiscountTotal).coerceAtLeast(0.0)
+        if (value > 0.0 && !perms.canApplyDiscount) {
+            _messages.tryEmit("Your role cannot apply discounts.")
+            return
+        }
+        val impliedPct = if (isPercent) value else if (base > 0.0) (value / base) * 100.0 else 0.0
+        if (value > 0.0 && !perms.isOwner && impliedPct > perms.maxDiscountPercent + 0.01) {
+            _messages.tryEmit("Discount limited to ${perms.maxDiscountPercent}% for your role.")
+            return
+        }
+        _cart.updateValue {
+            if (isPercent) {
+                val pct = value.coerceIn(0.0, 100.0)
+                val amt = com.example.util.MoneyUtils.computeDiscountAmount(base, pct, isPercent = true)
+                it.copy(billDiscount = amt, billDiscountIsPercent = true, billDiscountPercent = pct)
+            } else {
+                val amt = com.example.util.MoneyUtils.computeDiscountAmount(base, value, isPercent = false)
+                it.copy(billDiscount = amt, billDiscountIsPercent = false, billDiscountPercent = 0.0)
+            }
+        }
     }
 
     fun setCartCustomer(customer: Customer?) {
-        _cart.updateValue { it.copy(selectedCustomer = customer) }
+        _cart.updateValue { current ->
+            if (customer != null && customer.discountPercent > 0.0 && current.effectiveBillDiscount <= 0.0) {
+                val base = com.example.util.MoneyUtils.subtract(current.subtotal, current.itemDiscountTotal).coerceAtLeast(0.0)
+                val amt = com.example.util.MoneyUtils.computeDiscountAmount(base, customer.discountPercent, isPercent = true)
+                current.copy(
+                    selectedCustomer = customer,
+                    billDiscount = amt,
+                    billDiscountIsPercent = true,
+                    billDiscountPercent = customer.discountPercent
+                )
+            } else {
+                current.copy(selectedCustomer = customer)
+            }
+        }
     }
 
     fun toggleWholesalePricing() {
@@ -663,7 +828,7 @@ class SmartShopViewModel(
                 val p = prodMap[line.productId]
                 if (p != null) {
                     val newPrice = if (nextWholesale && p.wholesalePrice > 0.0) p.wholesalePrice else p.sellingPrice
-                    line.copy(unitPrice = newPrice, total = (line.qty * newPrice - line.discount).coerceAtLeast(0.0))
+                    line.copy(unitPrice = newPrice, total = com.example.util.MoneyUtils.lineTotal(line.qty, newPrice, line.discount))
                 } else line
             }
             current.copy(useWholesalePrice = nextWholesale, items = repriced)
@@ -684,8 +849,8 @@ class SmartShopViewModel(
                 label = label,
                 customer = c.selectedCustomer,
                 items = c.items,
-                billDiscount = c.billDiscount,
-                estimatedTotal = c.grandTotal(shop.taxRate)
+                billDiscount = c.effectiveBillDiscount,
+                estimatedTotal = c.grandTotal(shop.effectiveTaxRate)
             ).onSuccess {
                 _cart.value = CartState()
                 _messages.tryEmit("Bill held")
@@ -709,6 +874,45 @@ class SmartShopViewModel(
         viewModelScope.launch { repository.deleteHeldBill(shop.id, billId) }
     }
 
+    fun startExchangeFromInvoice(invoice: Invoice, returnQtysByIndex: Map<Int, Double>, reason: String) {
+        val shop = activeShop.value ?: return
+        val cust = customers.value.firstOrNull { it.id == invoice.customerId }
+        val originalItems = invoice.parsedItems()
+        val creditValue = com.example.util.MoneyUtils.sumCents(
+            originalItems.mapIndexedNotNull { idx, item ->
+                val remaining = (item.qty - invoice.alreadyReturnedQty(idx)).coerceAtLeast(0.0)
+                val rQty = (returnQtysByIndex[idx] ?: 0.0).coerceIn(0.0, remaining)
+                if (rQty > 0.0001 && item.qty > 0.0) {
+                    com.example.util.MoneyUtils.roundMoney(item.total * (rQty / item.qty))
+                } else null
+            }
+        )
+        if (creditValue <= 0.0) {
+            _messages.tryEmit("Select items to exchange first")
+            return
+        }
+        viewModelScope.launch {
+            repository.returnInvoiceItems(
+                shop = shop,
+                invoice = invoice,
+                returnQtysByIndex = returnQtysByIndex,
+                reason = "Exchange: $reason",
+                actorName = activeCashierName.value,
+                customer = cust,
+                openShiftId = openShift.value?.id
+            ).onSuccess {
+                _cart.value = CartState(
+                    selectedCustomer = cust,
+                    exchangeRefInvoiceId = invoice.invoiceNumber,
+                    exchangeCreditAmount = creditValue
+                )
+                _messages.tryEmit("Exchange credit ${shop.currency} ${com.example.util.MoneyUtils.formatAmount(creditValue)} loaded in POS cart")
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "Exchange return failed")
+            }
+        }
+    }
+
     fun completeSale(
         paymentMethod: PaymentMethod,
         cashPaid: Double,
@@ -720,46 +924,82 @@ class SmartShopViewModel(
         val shop = activeShop.value ?: return
         val c = _cart.value
         if (c.items.isEmpty()) return
-        val tax = c.taxAmount(shop.taxRate)
-        val total = c.grandTotal(shop.taxRate)
-        val totalTendered = cashPaid + cardPaid + bankPaid
-        val paid = minOf(totalTendered, total)
-        val change = (totalTendered - total).coerceAtLeast(0.0)
-        val credit = (total - paid).coerceAtLeast(0.0)
+        if (!checkoutInFlight.compareAndSet(false, true)) {
+            _messages.tryEmit("Processing previous bill...")
+            return
+        }
+        val effectiveTax = shop.effectiveTaxRate
+        val tax = c.taxAmount(effectiveTax)
+        val total = c.grandTotal(effectiveTax)
+        val totalTendered = com.example.util.MoneyUtils.sumCents(listOf(cashPaid, cardPaid, bankPaid))
+        val paid = com.example.util.MoneyUtils.computePaidTowardBill(totalTendered, total)
+        val change = com.example.util.MoneyUtils.computeChange(totalTendered, total)
+        val credit = com.example.util.MoneyUtils.computeCreditDue(totalTendered, total)
 
         if (credit > 0.01 && c.selectedCustomer == null) {
+            checkoutInFlight.set(false)
             _messages.tryEmit("Select a customer for credit or partial payment")
             return
         }
+        val cust = c.selectedCustomer
+        if (credit > 0.01 && cust != null && cust.creditLimit > 0.0) {
+            val projected = com.example.util.MoneyUtils.add(cust.outstandingBalance, credit)
+            if (projected > cust.creditLimit + 0.01) {
+                checkoutInFlight.set(false)
+                _messages.tryEmit(
+                    "Credit limit exceeded (${shop.currency} ${com.example.util.MoneyUtils.formatAmount(cust.creditLimit)}). Projected balance: ${com.example.util.MoneyUtils.formatAmount(projected)}"
+                )
+                return
+            }
+        }
 
+        val combinedNotes = buildString {
+            if (c.exchangeRefInvoiceId.isNotBlank()) {
+                append("Exchange for ${c.exchangeRefInvoiceId} (Credit ${shop.currency} ${com.example.util.MoneyUtils.formatAmount(c.exchangeCreditAmount)})")
+                if (notes.isNotBlank()) append(" | ")
+            }
+            append(notes.trim())
+        }
+
+        _isCheckingOut.value = true
         viewModelScope.launch {
-            repository.completeSaleAtomic(
-                shop = shop,
-                cashierName = currentUserName.ifBlank { currentUserEmail.substringBefore("@") },
-                customer = c.selectedCustomer,
-                items = c.items,
-                subtotal = c.subtotal,
-                itemDiscountTotal = c.itemDiscountTotal,
-                billDiscount = c.billDiscount,
-                taxAmount = tax,
-                grandTotal = total,
-                totalCost = c.totalCost,
-                profit = c.profit(shop.taxRate),
-                paymentMethod = paymentMethod,
-                cashPaid = cashPaid,
-                cardPaid = cardPaid,
-                bankPaid = bankPaid,
-                paidAmount = paid,
-                creditAmount = credit,
-                changeAmount = change,
-                notes = notes,
-                openShiftId = openShift.value?.id,
-                heldBillIdToDelete = c.resumedHeldBillId
-            ).onSuccess { invoice ->
-                _cart.value = CartState()
-                onCompleted(invoice)
-            }.onFailure {
-                _messages.tryEmit(it.localizedMessage ?: "Checkout failed")
+            try {
+                repository.completeSaleAtomic(
+                    shop = shop,
+                    cashierName = activeCashierName.value,
+                    customer = cust,
+                    items = c.items,
+                    subtotal = c.subtotal,
+                    itemDiscountTotal = c.itemDiscountTotal,
+                    billDiscount = c.effectiveBillDiscount,
+                    taxAmount = tax,
+                    grandTotal = total,
+                    totalCost = c.totalCost,
+                    profit = c.profit(effectiveTax),
+                    paymentMethod = paymentMethod,
+                    cashPaid = cashPaid,
+                    cardPaid = cardPaid,
+                    bankPaid = bankPaid,
+                    paidAmount = paid,
+                    creditAmount = credit,
+                    changeAmount = change,
+                    notes = combinedNotes,
+                    openShiftId = openShift.value?.id,
+                    heldBillIdToDelete = c.resumedHeldBillId,
+                    branchId = activeBranch.value?.id ?: "",
+                    branchName = activeBranch.value?.name ?: shop.activeBranchName,
+                    cashierUid = _activeStaffOverride.value?.id ?: currentUserId,
+                    billDiscountPercent = c.billDiscountPercent,
+                    exchangeRefInvoiceId = c.exchangeRefInvoiceId
+                ).onSuccess { invoice ->
+                    _cart.value = CartState()
+                    onCompleted(invoice)
+                }.onFailure {
+                    _messages.tryEmit(it.localizedMessage ?: "Checkout failed")
+                }
+            } finally {
+                _isCheckingOut.value = false
+                checkoutInFlight.set(false)
             }
         }
     }
@@ -836,7 +1076,7 @@ class SmartShopViewModel(
         val shop = activeShop.value ?: return
         val cust = customers.value.firstOrNull { it.id == invoice.customerId }
         viewModelScope.launch {
-            repository.returnInvoiceItems(shop, invoice, returnQtysByIndex, reason, currentUserName, cust)
+            repository.returnInvoiceItems(shop, invoice, returnQtysByIndex, reason, activeCashierName.value, cust, openShift.value?.id)
                 .onSuccess { _messages.tryEmit("Selected items returned & stock restored") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Partial return failed") }
         }
@@ -855,15 +1095,16 @@ class SmartShopViewModel(
                     repository.upsertProduct(
                         shop, null, p.name, p.barcode, p.sku, p.category, p.brand,
                         p.purchasePrice, p.sellingPrice, p.wholesalePrice, p.stockQty,
-                        p.minStock, p.maxStock, p.unit, p.variant, p.batchNumber, null,
-                        p.supplierName, ""
+                        p.minStock, p.maxStock, p.unit, p.variant, p.batchNumber, p.expiryDateMillis,
+                        p.supplierName, "", p.description, p.specialPrice, p.wholesaleMinQty,
+                        p.manufacturingDateMillis, p.conversionUnit, p.conversionFactor, p.branchId
                     ).onSuccess { count++ }
                 }
             }
             data.customers.forEach { c ->
                 val exists = customers.value.any { it.name.equals(c.name, true) }
                 if (!exists) {
-                    repository.saveCustomer(shop, null, c.name, c.phone, c.address, c.creditLimit)
+                    repository.saveCustomer(shop, null, c.name, c.phone, c.address, c.creditLimit, c.discountPercent)
                         .onSuccess { count++ }
                 }
             }
@@ -879,10 +1120,17 @@ class SmartShopViewModel(
     }
 
     // ---------- Customers, Suppliers, Purchases ----------
-    fun saveCustomer(existingId: String?, name: String, phone: String, address: String, creditLimit: Double) {
+    fun saveCustomer(
+        existingId: String?,
+        name: String,
+        phone: String,
+        address: String,
+        creditLimit: Double,
+        discountPercent: Double = 0.0
+    ) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.saveCustomer(shop, existingId, name, phone, address, creditLimit)
+            repository.saveCustomer(shop, existingId, name, phone, address, creditLimit, discountPercent)
                 .onSuccess { _messages.tryEmit("Customer saved") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save customer") }
         }
@@ -891,7 +1139,7 @@ class SmartShopViewModel(
     fun payCustomerDebt(customer: Customer, amount: Double, notes: String) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.recordCustomerPayment(shop, customer, amount, notes, currentUserName)
+            repository.recordCustomerPayment(shop, customer, amount, notes, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Payment recorded") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Payment failed") }
         }
@@ -909,7 +1157,7 @@ class SmartShopViewModel(
     fun paySupplierDebt(supplier: Supplier, amount: Double, notes: String) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.recordSupplierPayment(shop, supplier, amount, notes, currentUserName)
+            repository.recordSupplierPayment(shop, supplier, amount, notes, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Supplier payment recorded") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Payment failed") }
         }
@@ -925,16 +1173,41 @@ class SmartShopViewModel(
     ) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.confirmPurchaseAtomic(shop, supplier, items, discount, additionalExpenses, paidAmount, notes, currentUserName)
+            repository.confirmPurchaseAtomic(shop, supplier, items, discount, additionalExpenses, paidAmount, notes, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Purchase confirmed & stock updated") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Purchase failed") }
+        }
+    }
+
+    fun createPurchaseOrderDraft(
+        supplier: Supplier,
+        items: List<BillLineItem>,
+        discount: Double,
+        additionalExpenses: Double,
+        notes: String
+    ) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.createPurchaseOrder(shop, supplier, items, discount, additionalExpenses, notes, activeCashierName.value)
+                .onSuccess { _messages.tryEmit("Purchase order created") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to create PO") }
+        }
+    }
+
+    fun receivePurchaseOrder(purchase: Purchase, paidAmount: Double) {
+        val shop = activeShop.value ?: return
+        val sup = suppliers.value.firstOrNull { it.id == purchase.supplierId }
+        viewModelScope.launch {
+            repository.receivePurchaseOrderAtomic(shop, purchase, sup, paidAmount, activeCashierName.value)
+                .onSuccess { _messages.tryEmit("Purchase order received & stock updated") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to receive PO") }
         }
     }
 
     fun deleteCustomer(customer: Customer) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.deleteCustomer(shop, customer, currentUserName)
+            repository.deleteCustomer(shop, customer, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Deleted customer ${customer.name}") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Only the shop owner can delete customers") }
         }
@@ -943,7 +1216,7 @@ class SmartShopViewModel(
     fun deleteSupplier(supplier: Supplier) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.deleteSupplier(shop, supplier, currentUserName)
+            repository.deleteSupplier(shop, supplier, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Deleted supplier ${supplier.name}") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Only the shop owner can delete suppliers") }
         }
@@ -953,7 +1226,7 @@ class SmartShopViewModel(
         val shop = activeShop.value ?: return
         val sup = suppliers.value.firstOrNull { it.id == purchase.supplierId }
         viewModelScope.launch {
-            repository.payPurchaseBalance(shop, purchase, sup, amount, notes, currentUserName)
+            repository.payPurchaseBalance(shop, purchase, sup, amount, notes, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Purchase payment recorded") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Payment failed") }
         }
@@ -963,7 +1236,7 @@ class SmartShopViewModel(
         val shop = activeShop.value ?: return
         val sup = suppliers.value.firstOrNull { it.id == purchase.supplierId }
         viewModelScope.launch {
-            repository.returnPurchaseAtomic(shop, purchase, sup, reason, currentUserName)
+            repository.returnPurchaseAtomic(shop, purchase, sup, reason, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Purchase returned & stock reversed") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Return failed") }
         }
@@ -973,7 +1246,7 @@ class SmartShopViewModel(
     fun addExpense(category: ExpenseCategory, title: String, amount: Double, notes: String) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.addExpense(shop, category, title, amount, notes, currentUserName)
+            repository.addExpense(shop, category, title, amount, notes, activeCashierName.value)
                 .onSuccess { _messages.tryEmit("Expense recorded") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save expense") }
         }
@@ -995,14 +1268,25 @@ class SmartShopViewModel(
         canDeleteProducts: Boolean,
         canManageStock: Boolean,
         canViewReports: Boolean,
-        canManageExpenses: Boolean
+        canManageExpenses: Boolean,
+        plainPin: String = "",
+        canApplyDiscount: Boolean = true,
+        maxDiscountPercent: Double = if (role == StaffRole.OWNER || role == StaffRole.MANAGER) 100.0 else 10.0,
+        canManageSettings: Boolean = (role == StaffRole.OWNER || role == StaffRole.MANAGER)
     ) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
+            val hashed = if (plainPin.isNotBlank() && com.example.security.PinSecurity.isValidPinFormat(plainPin)) {
+                com.example.security.PinSecurity.hashPin(plainPin)
+            } else null
             repository.saveStaffMember(
                 shop, existingId, name, email, userUid, role,
                 canOverridePrice, canCancelBills, canDeleteProducts,
-                canManageStock, canViewReports, canManageExpenses
+                canManageStock, canViewReports, canManageExpenses,
+                pinHash = hashed?.hash, pinSalt = hashed?.salt,
+                canApplyDiscount = canApplyDiscount,
+                maxDiscountPercent = maxDiscountPercent,
+                canManageSettings = canManageSettings
             ).onSuccess { _messages.tryEmit("Staff saved") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save staff") }
         }
@@ -1011,7 +1295,7 @@ class SmartShopViewModel(
     fun openShift(openingCash: Double) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repository.openShift(shop, currentUserName, openingCash)
+            repository.openShift(shop, activeCashierName.value, openingCash)
                 .onSuccess { _messages.tryEmit("Shift opened") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to open shift") }
         }
@@ -1024,6 +1308,166 @@ class SmartShopViewModel(
                 .onSuccess { _messages.tryEmit("Shift closed") }
                 .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to close shift") }
         }
+    }
+
+    fun recordCashDrawerEntry(type: com.example.data.CashDrawerEntryType, amount: Double, reason: String) {
+        val shop = activeShop.value ?: return
+        val shift = openShift.value ?: run {
+            _messages.tryEmit("Open a shift first to record cash drawer entries.")
+            return
+        }
+        viewModelScope.launch {
+            repository.recordCashDrawerEntryAtomic(shop, shift, type, amount, reason, activeCashierName.value)
+                .onSuccess { _messages.tryEmit("${type.name.replace('_', ' ')} recorded") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to update drawer") }
+        }
+    }
+
+    // ---------- LankaPOS Settings, Lock Screen, Branches, Batches, CSV ----------
+    fun setDarkMode(enabled: Boolean) {
+        viewModelScope.launch { preferences.setDarkMode(enabled) }
+    }
+
+    fun setLockEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setLockEnabled(enabled) }
+    }
+
+    fun setAutoLockMinutes(minutes: Int) {
+        viewModelScope.launch { preferences.setAutoLockMinutes(minutes) }
+    }
+
+    fun setOwnerPin(plainPin: String): Boolean {
+        if (!com.example.security.PinSecurity.isValidPinFormat(plainPin)) {
+            _messages.tryEmit("PIN must be 4 to 8 digits.")
+            return false
+        }
+        val hashed = com.example.security.PinSecurity.hashPin(plainPin)
+        viewModelScope.launch {
+            preferences.setOwnerPinHash(hashed.hash, hashed.salt)
+            preferences.setLockEnabled(true)
+            _messages.tryEmit("Owner Lock Screen PIN saved securely (salted SHA-256).")
+        }
+        return true
+    }
+
+    fun lockApp() {
+        _isAppLocked.value = true
+    }
+
+    fun unlockWhenNoPinConfigured() {
+        val hasOwnerPin = ownerPinHash.value.isNotBlank()
+        val hasStaffPin = staff.value.any { it.active && it.pinHash.isNotBlank() }
+        if (!hasOwnerPin && !hasStaffPin) {
+            _activeStaffOverride.value = null
+            _isAppLocked.value = false
+        }
+    }
+
+    fun unlockOrSwitchWithPin(enteredPin: String): Boolean {
+        // Check owner local PIN first
+        val oHash = ownerPinHash.value
+        val oSalt = ownerPinSalt.value
+        if (oHash.isNotBlank() && com.example.security.PinSecurity.verifyPin(enteredPin, oHash, oSalt)) {
+            _activeStaffOverride.value = null
+            _isAppLocked.value = false
+            _messages.tryEmit("Unlocked as Owner ($currentUserName)")
+            return true
+        }
+        // Check staff PINs (active members only)
+        val matchedStaff = staff.value.firstOrNull { m ->
+            m.active && m.pinHash.isNotBlank() && m.pinSalt.isNotBlank() &&
+                com.example.security.PinSecurity.verifyPin(enteredPin, m.pinHash, m.pinSalt)
+        }
+        if (matchedStaff != null) {
+            _activeStaffOverride.value = matchedStaff
+            _isAppLocked.value = false
+            _messages.tryEmit("Switched to ${matchedStaff.name} (${StaffRole.safeValueOf(matchedStaff.role).label})")
+            return true
+        }
+        return false
+    }
+
+    fun switchToOwnerAccount() {
+        _activeStaffOverride.value = null
+        _messages.tryEmit("Active user: $currentUserName (Owner)")
+    }
+
+    fun selectBranch(branchId: String) {
+        _activeBranchId.value = branchId
+        val shopId = activeShop.value?.id ?: return
+        viewModelScope.launch { preferences.setActiveBranchId(shopId, branchId) }
+    }
+
+    fun saveBranch(existingId: String?, name: String, address: String, phone: String, isDefault: Boolean) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.saveBranch(shop, existingId, name, address, phone, isDefault)
+                .onSuccess { _messages.tryEmit("Branch saved") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save branch") }
+        }
+    }
+
+    fun deleteBranch(branch: com.example.data.Branch) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.deleteBranch(shop, branch)
+                .onSuccess { _messages.tryEmit("Branch deleted") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to delete branch") }
+        }
+    }
+
+    fun recordStockTransfer(
+        fromBranch: com.example.data.Branch,
+        toBranch: com.example.data.Branch,
+        product: Product,
+        qty: Double,
+        notes: String
+    ) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.recordStockTransferAtomic(shop, fromBranch, toBranch, product, qty, notes, activeCashierName.value)
+                .onSuccess { _messages.tryEmit("Stock transferred") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Transfer failed") }
+        }
+    }
+
+    fun saveProductBatch(
+        existingId: String?,
+        product: Product,
+        batchNumber: String,
+        qty: Double,
+        purchasePrice: Double,
+        mfgMillis: Long?,
+        expMillis: Long?
+    ) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.saveProductBatch(shop, existingId, product, batchNumber, qty, purchasePrice, mfgMillis, expMillis, activeBranch.value?.id ?: "")
+                .onSuccess { _messages.tryEmit("Batch saved") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to save batch") }
+        }
+    }
+
+    fun deleteProductBatch(batchId: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.deleteProductBatch(shop, batchId)
+                .onSuccess { _messages.tryEmit("Batch removed") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Failed to remove batch") }
+        }
+    }
+
+    fun bulkImportCsvProducts(rows: List<com.example.export.CsvImportRow>) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repository.bulkImportProducts(shop, rows, products.value, activeCashierName.value)
+                .onSuccess { count -> _messages.tryEmit("Imported $count products from CSV") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "CSV import failed") }
+        }
+    }
+
+    fun markSyncedNow() {
+        _lastSyncedAtMillis.value = System.currentTimeMillis()
     }
 
     private fun <T> MutableStateFlow<T>.updateValue(transform: (T) -> T) {
@@ -1076,21 +1520,28 @@ class SmartShopViewModel(
         for (inv in invs) {
             if (inv.status == cancelled || inv.status == returned) continue
             activeCount++
+            val netRatio = if (inv.grandTotal > 0.0 && inv.returnedTotal > 0.0) {
+                ((inv.grandTotal - inv.returnedTotal) / inv.grandTotal).coerceIn(0.0, 1.0)
+            } else {
+                1.0
+            }
+            val netTotal = com.example.util.MoneyUtils.subtract(inv.grandTotal, inv.returnedTotal).coerceAtLeast(0.0)
+            val netProfit = com.example.util.MoneyUtils.roundMoney(inv.profit * netRatio)
             val t = inv.createdAt?.toDate()?.time ?: 0L
-            if (t >= startOfMonth) monthlySales += inv.grandTotal
+            if (t >= startOfMonth) monthlySales = com.example.util.MoneyUtils.add(monthlySales, netTotal)
             if (t >= weekStartMs) {
                 val dayIdx = ((t - weekStartMs) / dayMs).toInt()
-                if (dayIdx in 0..6) dailySums[dayIdx] += inv.grandTotal
+                if (dayIdx in 0..6) dailySums[dayIdx] = com.example.util.MoneyUtils.add(dailySums[dayIdx], netTotal)
             }
             if (t >= startOfToday) {
                 todayBillCount++
-                todaySales += inv.grandTotal
-                todayGrossProfit += inv.profit
-                val netCash = inv.cashPaid - inv.changeAmount
-                if (netCash > 0.0) todayCash += netCash
-                todayCard += inv.cardPaid
-                todayBank += inv.bankPaid
-                todayCredit += inv.creditAmount
+                todaySales = com.example.util.MoneyUtils.add(todaySales, netTotal)
+                todayGrossProfit = com.example.util.MoneyUtils.add(todayGrossProfit, netProfit)
+                val netCash = com.example.util.MoneyUtils.subtract(inv.cashPaid, inv.changeAmount)
+                if (netCash > 0.0) todayCash = com.example.util.MoneyUtils.add(todayCash, netCash * netRatio)
+                todayCard = com.example.util.MoneyUtils.add(todayCard, inv.cardPaid * netRatio)
+                todayBank = com.example.util.MoneyUtils.add(todayBank, inv.bankPaid * netRatio)
+                todayCredit = com.example.util.MoneyUtils.add(todayCredit, inv.creditAmount * netRatio)
             }
         }
 
@@ -1098,7 +1549,7 @@ class SmartShopViewModel(
         var todayExpTotal = 0.0
         for (exp in exps) {
             if ((exp.createdAt?.toDate()?.time ?: 0L) >= startOfToday) {
-                todayExpTotal += exp.amount
+                todayExpTotal = com.example.util.MoneyUtils.add(todayExpTotal, exp.amount)
             }
         }
 
@@ -1110,7 +1561,7 @@ class SmartShopViewModel(
         var expiringSoon = 0
         val thirtyDaysAhead = nowMs + 30L * dayMs
         for (p in prods) {
-            if (p.stockQty > 0.0) stockValue += p.stockQty * p.purchasePrice
+            if (p.stockQty > 0.0) stockValue = com.example.util.MoneyUtils.add(stockValue, com.example.util.MoneyUtils.multiply(p.stockQty, p.purchasePrice))
             when {
                 p.stockQty <= 0.0 -> outOfStock++
                 p.stockQty <= p.minStock -> lowStock++
@@ -1122,18 +1573,18 @@ class SmartShopViewModel(
 
         var customerDebts = 0.0
         for (c in custs) {
-            if (c.outstandingBalance > 0.0) customerDebts += c.outstandingBalance
+            if (c.outstandingBalance > 0.0) customerDebts = com.example.util.MoneyUtils.add(customerDebts, c.outstandingBalance)
         }
         var supplierDebts = 0.0
         for (s in sups) {
-            if (s.outstandingBalance > 0.0) supplierDebts += s.outstandingBalance
+            if (s.outstandingBalance > 0.0) supplierDebts = com.example.util.MoneyUtils.add(supplierDebts, s.outstandingBalance)
         }
 
         val weeklyPoints = List(7) { idx -> DailySalePoint(weekLabels[idx], dailySums[idx]) }
         return DashboardMetrics(
             todaySales = todaySales,
             todayProfit = todayGrossProfit,
-            todayNetProfit = todayGrossProfit - todayExpTotal,
+            todayNetProfit = com.example.util.MoneyUtils.subtract(todayGrossProfit, todayExpTotal),
             todayExpenses = todayExpTotal,
             todayBillCount = todayBillCount,
             todayCashSales = todayCash,

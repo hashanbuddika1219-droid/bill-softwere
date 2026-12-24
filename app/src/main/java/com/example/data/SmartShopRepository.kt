@@ -90,11 +90,12 @@ class SmartShopRepository(
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
             if (!snap.exists()) {
+                val safeLang = if (languageCode in listOf("en", "si", "ta")) languageCode else "en"
                 val payload = mapOf(
                     "userId" to uid,
                     "email" to (user.email ?: ""),
                     "displayName" to (user.displayName ?: user.email?.substringBefore("@") ?: "Shop Owner"),
-                    "language" to if (languageCode == "si") "si" else "en",
+                    "language" to safeLang,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -122,9 +123,10 @@ class SmartShopRepository(
     }
 
     suspend fun updateUserLanguage(languageCode: String): Result<Unit> = runSafeWrite("users/${auth.currentUser?.uid}") { uid ->
+        val safeLang = if (languageCode in listOf("en", "si", "ta")) languageCode else "en"
         db.collection("users").document(uid).update(
             mapOf(
-                "language" to if (languageCode == "si") "si" else "en",
+                "language" to safeLang,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -190,8 +192,16 @@ class SmartShopRepository(
                 "businessType" to businessType.name,
                 "address" to address.trim().take(300),
                 "phone" to phone.trim().take(40),
+                "brn" to "",
+                "tin" to "",
                 "currency" to currency.trim().ifBlank { "LKR" }.take(12),
+                "taxEnabled" to false,
                 "taxRate" to 0.0,
+                "timeZone" to com.example.util.MoneyUtils.DEFAULT_TIMEZONE,
+                "dateFormat" to com.example.util.MoneyUtils.DEFAULT_DATE_FORMAT,
+                "invoicePrefix" to "INV",
+                "defaultPaymentMethod" to PaymentMethod.CASH.name,
+                "activeBranchName" to "Main Branch",
                 "receiptHeader" to cleanName,
                 "receiptFooter" to "Thank you! Come again.\nස්තූතියි! නැවත එන්න!",
                 "paperWidthMm" to 58L,
@@ -216,11 +226,15 @@ class SmartShopRepository(
                 "email" to (user?.email ?: "").take(200),
                 "role" to StaffRole.OWNER.name,
                 "canOverridePrice" to true,
+                "canApplyDiscount" to true,
+                "maxDiscountPercent" to 100.0,
                 "canCancelBills" to true,
                 "canDeleteProducts" to true,
                 "canManageStock" to true,
                 "canViewReports" to true,
                 "canManageExpenses" to true,
+                "canManageSettings" to true,
+                "active" to true,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -335,7 +349,14 @@ class SmartShopRepository(
         batchNumber: String,
         expiryDateMillis: Long?,
         supplierName: String,
-        imageUri: String
+        imageUri: String,
+        description: String = "",
+        specialPrice: Double = 0.0,
+        wholesaleMinQty: Double = 0.0,
+        manufacturingDateMillis: Long? = null,
+        conversionUnit: String = "",
+        conversionFactor: Double = 0.0,
+        branchId: String = ""
     ): Result<String> {
         val productId = existingId?.takeIf { it.isNotBlank() } ?: newId("prod")
         val path = "shops/${shop.id}/products/$productId"
@@ -350,17 +371,24 @@ class SmartShopRepository(
                 "sku" to sku.trim().take(80),
                 "category" to category.trim().ifBlank { "General" }.take(80),
                 "brand" to brand.trim().take(80),
-                "purchasePrice" to purchasePrice.coerceAtLeast(0.0),
-                "sellingPrice" to sellingPrice.coerceAtLeast(0.0),
-                "wholesalePrice" to wholesalePrice.coerceAtLeast(0.0),
+                "description" to description.trim().take(500),
+                "purchasePrice" to com.example.util.MoneyUtils.roundMoney(purchasePrice.coerceAtLeast(0.0)),
+                "sellingPrice" to com.example.util.MoneyUtils.roundMoney(sellingPrice.coerceAtLeast(0.0)),
+                "wholesalePrice" to com.example.util.MoneyUtils.roundMoney(wholesalePrice.coerceAtLeast(0.0)),
+                "specialPrice" to com.example.util.MoneyUtils.roundMoney(specialPrice.coerceAtLeast(0.0)),
+                "wholesaleMinQty" to wholesaleMinQty.coerceAtLeast(0.0),
                 "stockQty" to stockQty,
                 "minStock" to minStock.coerceAtLeast(0.0),
                 "maxStock" to maxStock.coerceAtLeast(0.0),
                 "unit" to unit.trim().ifBlank { "pcs" }.take(30),
+                "conversionUnit" to conversionUnit.trim().take(30),
+                "conversionFactor" to conversionFactor.coerceAtLeast(0.0),
                 "variant" to variant.trim().take(80),
                 "batchNumber" to batchNumber.trim().take(80),
+                "manufacturingDateMillis" to manufacturingDateMillis,
                 "expiryDateMillis" to expiryDateMillis,
                 "supplierName" to supplierName.trim().take(120),
+                "branchId" to branchId.trim().take(128),
                 "imageUri" to imageUri.trim().take(500),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -538,17 +566,39 @@ class SmartShopRepository(
         changeAmount: Double,
         notes: String,
         openShiftId: String?,
-        heldBillIdToDelete: String?
+        heldBillIdToDelete: String?,
+        branchId: String = "",
+        branchName: String = shop.activeBranchName,
+        cashierUid: String = "",
+        billDiscountPercent: Double = 0.0,
+        exchangeRefInvoiceId: String = ""
     ): Result<Invoice> {
         val invoiceId = newId("inv")
         val nextBillSeq = (shop.lastBillNumber + 1L).coerceAtLeast(1L)
-        val invNum = "INV-${nextBillSeq.toString().padStart(4, '0')}"
+        val invNum = com.example.util.MoneyUtils.generateInvoiceNumber(
+            prefix = shop.invoicePrefix.ifBlank { "INV" },
+            sequenceNumber = nextBillSeq,
+            timeZoneId = shop.timeZone.ifBlank { com.example.util.MoneyUtils.DEFAULT_TIMEZONE }
+        )
+        val safeSubtotal = com.example.util.MoneyUtils.roundMoney(subtotal.coerceAtLeast(0.0))
+        val safeItemDisc = com.example.util.MoneyUtils.roundMoney(itemDiscountTotal.coerceAtLeast(0.0))
+        val safeBillDisc = com.example.util.MoneyUtils.roundMoney(billDiscount.coerceAtLeast(0.0))
+        val safeTax = com.example.util.MoneyUtils.roundMoney(taxAmount.coerceAtLeast(0.0))
+        val safeTotal = com.example.util.MoneyUtils.roundMoney(grandTotal.coerceAtLeast(0.0))
+        val safeCost = com.example.util.MoneyUtils.roundMoney(totalCost.coerceAtLeast(0.0))
+        val safeProfit = com.example.util.MoneyUtils.roundMoney(profit)
+        val safeCash = com.example.util.MoneyUtils.roundMoney(cashPaid.coerceAtLeast(0.0))
+        val safeCard = com.example.util.MoneyUtils.roundMoney(cardPaid.coerceAtLeast(0.0))
+        val safeBank = com.example.util.MoneyUtils.roundMoney(bankPaid.coerceAtLeast(0.0))
+        val safePaid = com.example.util.MoneyUtils.roundMoney(paidAmount.coerceAtLeast(0.0))
+        val safeCredit = com.example.util.MoneyUtils.roundMoney(creditAmount.coerceAtLeast(0.0))
+        val safeChange = com.example.util.MoneyUtils.roundMoney(changeAmount.coerceAtLeast(0.0))
         return try {
             val uid = requireUid()
             require(items.isNotEmpty()) { "Cart cannot be empty" }
             val status = when {
-                creditAmount >= grandTotal && grandTotal > 0 -> InvoiceStatus.CREDIT
-                creditAmount > 0.01 -> InvoiceStatus.PARTIAL
+                safeCredit >= safeTotal && safeTotal > 0 -> InvoiceStatus.CREDIT
+                safeCredit > 0.01 -> InvoiceStatus.PARTIAL
                 else -> InvoiceStatus.COMPLETED
             }
             val batch = db.batch()
@@ -571,22 +621,28 @@ class SmartShopRepository(
                 "status" to status.name,
                 "customerId" to customer?.id,
                 "customerName" to customer?.name,
+                "cashierUid" to cashierUid.ifBlank { uid }.take(128),
                 "cashierName" to cashierName.take(120),
+                "branchId" to branchId.take(128),
+                "branchName" to branchName.take(120),
                 "items" to items.map { it.toFirestoreMap() },
-                "subtotal" to subtotal.coerceAtLeast(0.0),
-                "itemDiscountTotal" to itemDiscountTotal.coerceAtLeast(0.0),
-                "billDiscount" to billDiscount.coerceAtLeast(0.0),
-                "taxAmount" to taxAmount.coerceAtLeast(0.0),
-                "grandTotal" to grandTotal.coerceAtLeast(0.0),
-                "totalCost" to totalCost.coerceAtLeast(0.0),
-                "profit" to profit,
+                "subtotal" to safeSubtotal,
+                "itemDiscountTotal" to safeItemDisc,
+                "billDiscount" to safeBillDisc,
+                "billDiscountPercent" to billDiscountPercent.coerceIn(0.0, 100.0),
+                "taxAmount" to safeTax,
+                "grandTotal" to safeTotal,
+                "totalCost" to safeCost,
+                "profit" to safeProfit,
+                "returnedTotal" to 0.0,
                 "paymentMethod" to paymentMethod.name,
-                "cashPaid" to cashPaid.coerceAtLeast(0.0),
-                "cardPaid" to cardPaid.coerceAtLeast(0.0),
-                "bankPaid" to bankPaid.coerceAtLeast(0.0),
-                "paidAmount" to paidAmount.coerceAtLeast(0.0),
-                "creditAmount" to creditAmount.coerceAtLeast(0.0),
-                "changeAmount" to changeAmount.coerceAtLeast(0.0),
+                "cashPaid" to safeCash,
+                "cardPaid" to safeCard,
+                "bankPaid" to safeBank,
+                "paidAmount" to safePaid,
+                "creditAmount" to safeCredit,
+                "changeAmount" to safeChange,
+                "exchangeRefInvoiceId" to exchangeRefInvoiceId.take(128),
                 "notes" to notes.trim().take(300),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -702,22 +758,27 @@ class SmartShopRepository(
                     status = status.name,
                     customerId = customer?.id ?: "",
                     customerName = customer?.name ?: "",
+                    cashierUid = cashierUid.ifBlank { uid },
                     cashierName = cashierName,
+                    branchId = branchId,
+                    branchName = branchName,
                     items = items.map { it.toFirestoreMap() },
-                    subtotal = subtotal,
-                    itemDiscountTotal = itemDiscountTotal,
-                    billDiscount = billDiscount,
-                    taxAmount = taxAmount,
-                    grandTotal = grandTotal,
-                    totalCost = totalCost,
-                    profit = profit,
+                    subtotal = safeSubtotal,
+                    itemDiscountTotal = safeItemDisc,
+                    billDiscount = safeBillDisc,
+                    billDiscountPercent = billDiscountPercent.coerceIn(0.0, 100.0),
+                    taxAmount = safeTax,
+                    grandTotal = safeTotal,
+                    totalCost = safeCost,
+                    profit = safeProfit,
                     paymentMethod = paymentMethod.name,
-                    cashPaid = cashPaid,
-                    cardPaid = cardPaid,
-                    bankPaid = bankPaid,
-                    paidAmount = paidAmount,
-                    creditAmount = creditAmount,
-                    changeAmount = changeAmount,
+                    cashPaid = safeCash,
+                    cardPaid = safeCard,
+                    bankPaid = safeBank,
+                    paidAmount = safePaid,
+                    creditAmount = safeCredit,
+                    changeAmount = safeChange,
+                    exchangeRefInvoiceId = exchangeRefInvoiceId,
                     notes = notes,
                     createdAt = Timestamp.now()
                 )
@@ -823,23 +884,36 @@ class SmartShopRepository(
         returnQtysByIndex: Map<Int, Double>,
         reason: String,
         actorName: String,
-        customer: Customer?
+        customer: Customer?,
+        openShiftId: String? = null
     ): Result<Unit> = runSafeWrite("shops/${shop.id}/invoices/${invoice.id}") { uid ->
         val originalItems = invoice.parsedItems()
+        val updatedReturnedMap = invoice.returnedItemQtys.toMutableMap()
         val selected = originalItems.mapIndexedNotNull { idx, item ->
-            val rQty = (returnQtysByIndex[idx] ?: 0.0).coerceIn(0.0, item.qty)
-            if (rQty > 0.0001) item to rQty else null
+            val alreadyReturned = invoice.alreadyReturnedQty(idx)
+            val remainingQty = (item.qty - alreadyReturned).coerceAtLeast(0.0)
+            val rQty = com.example.ui.components.UnitUtils.roundQty(
+                (returnQtysByIndex[idx] ?: 0.0).coerceIn(0.0, remainingQty)
+            )
+            if (rQty > 0.0001) {
+                updatedReturnedMap[idx.toString()] = com.example.ui.components.UnitUtils.roundQty(alreadyReturned + rQty)
+                item to rQty
+            } else null
         }
-        require(selected.isNotEmpty()) { "Select at least one item quantity to return." }
+        require(selected.isNotEmpty()) { "Select at least one remaining item quantity to return." }
 
-        val returnedTotal = selected.sumOf { (item, rQty) ->
-            val ratio = if (item.qty > 0.0) rQty / item.qty else 0.0
-            (item.total * ratio).coerceAtLeast(0.0)
-        }
+        val returnedTotal = com.example.util.MoneyUtils.sumCents(
+            selected.map { (item, rQty) ->
+                val ratio = if (item.qty > 0.0) rQty / item.qty else 0.0
+                com.example.util.MoneyUtils.roundMoney((item.total * ratio).coerceAtLeast(0.0))
+            }
+        )
+        val cumulativeReturnedTotal = com.example.util.MoneyUtils.add(invoice.returnedTotal, returnedTotal)
+            .coerceAtMost(invoice.grandTotal.coerceAtLeast(returnedTotal))
         val allReturned = originalItems.indices.all { idx ->
             val item = originalItems[idx]
-            val rQty = returnQtysByIndex[idx] ?: 0.0
-            rQty >= item.qty - 0.0005
+            val totalReturned = updatedReturnedMap[idx.toString()] ?: 0.0
+            totalReturned >= item.qty - 0.0005
         }
         val newStatus = if (allReturned) InvoiceStatus.RETURNED else InvoiceStatus.PARTIAL_RETURN
         val summaryNote = buildString {
@@ -855,6 +929,8 @@ class SmartShopRepository(
             shopRef.collection("invoices").document(invoice.id),
             mapOf(
                 "status" to newStatus.name,
+                "returnedTotal" to cumulativeReturnedTotal,
+                "returnedItemQtys" to updatedReturnedMap,
                 "notes" to summaryNote,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -887,6 +963,7 @@ class SmartShopRepository(
         }
 
         val creditReduction = minOf(invoice.creditAmount, returnedTotal)
+        val cashRefund = com.example.util.MoneyUtils.subtract(returnedTotal, creditReduction).coerceAtLeast(0.0)
         if (customer != null && creditReduction > 0.01) {
             batch.update(
                 shopRef.collection("customers").document(customer.id),
@@ -910,6 +987,16 @@ class SmartShopRepository(
                     "reference" to invoice.invoiceNumber,
                     "notes" to summaryNote,
                     "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+
+        if (!openShiftId.isNullOrBlank() && cashRefund > 0.01 && invoice.paymentMethod == PaymentMethod.CASH.name) {
+            batch.update(
+                shopRef.collection("shifts").document(openShiftId),
+                mapOf(
+                    "refundTotal" to FieldValue.increment(cashRefund),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
         }

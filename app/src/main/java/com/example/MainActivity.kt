@@ -23,15 +23,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
-import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -88,10 +88,11 @@ import com.example.ui.components.ScannedProductConfirmDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.LockScreenOverlay
 import com.example.ui.screens.MoreRoute
 import com.example.ui.screens.MoreScreen
+import com.example.ui.screens.PartiesScreen
 import com.example.ui.screens.PosScreen
-import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ShopSetupScreen
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BrandTeal
@@ -110,7 +111,7 @@ private val NAV_ICONS = listOf(
     Icons.Filled.Home to Icons.Outlined.Home,
     Icons.Filled.PointOfSale to Icons.Outlined.PointOfSale,
     Icons.Filled.Inventory2 to Icons.Outlined.Inventory2,
-    Icons.Filled.Assessment to Icons.Outlined.Assessment,
+    Icons.Filled.People to Icons.Outlined.People,
     Icons.Filled.MoreHoriz to Icons.Outlined.MoreHoriz
 )
 
@@ -118,13 +119,28 @@ private val NAV_ICONS = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Lock status bar and navigation bar icons to light for pure obsidian dark mode
+        // Clean white light default; dynamically flips if user enables Dark Mode in App Settings
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         )
         setContent {
-            SmartShopTheme {
+            val prefs = remember { ShopPreferences(applicationContext) }
+            val darkMode by prefs.darkModeFlow.collectAsStateWithLifecycle(initialValue = false)
+            LaunchedEffect(darkMode) {
+                if (darkMode) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    )
+                } else {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    )
+                }
+            }
+            SmartShopTheme(darkTheme = darkMode) {
                 SmartShopRoot()
             }
         }
@@ -198,17 +214,30 @@ private fun AuthenticatedSmartShopApp(
     val language by viewModel.language.collectAsStateWithLifecycle()
     val shopsLoadState by viewModel.shopsLoadState.collectAsStateWithLifecycle()
     val activeShop by viewModel.activeShop.collectAsStateWithLifecycle()
+    val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
+    val lockEnabled by viewModel.lockEnabled.collectAsStateWithLifecycle()
+    val ownerPinHash by viewModel.ownerPinHash.collectAsStateWithLifecycle()
+    val activeCashierName by viewModel.activeCashierName.collectAsStateWithLifecycle()
+    val staff by viewModel.staff.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     var showShopPicker by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Home,1=Sell,2=Items,3=Reports,4=More
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=Dashboard,1=POS,2=Inventory,3=Customers,4=More
     var moreRoute by remember { mutableStateOf(MoreRoute.HUB) }
     var showScanner by remember { mutableStateOf(false) }
     var scannerCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var prefillInventoryBarcode by remember { mutableStateOf<String?>(null) }
     var autoOpenAddProduct by remember { mutableStateOf(false) }
+    var startupLockApplied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(lockEnabled, ownerPinHash) {
+        if (!startupLockApplied && lockEnabled && ownerPinHash.isNotBlank()) {
+            startupLockApplied = true
+            viewModel.lockApp()
+        }
+    }
 
     val notify: (String) -> Unit = remember(scope, snackbarHostState) {
         { msg ->
@@ -233,7 +262,7 @@ private fun AuthenticatedSmartShopApp(
                 Triple(strings.navHome, NAV_ICONS[0].first, NAV_ICONS[0].second),
                 Triple(strings.navSell, NAV_ICONS[1].first, NAV_ICONS[1].second),
                 Triple(strings.navItems, NAV_ICONS[2].first, NAV_ICONS[2].second),
-                Triple(strings.navReports, NAV_ICONS[3].first, NAV_ICONS[3].second),
+                Triple(strings.navCustomers, NAV_ICONS[3].first, NAV_ICONS[3].second),
                 Triple(strings.navMore, NAV_ICONS[4].first, NAV_ICONS[4].second)
             )
         }
@@ -327,6 +356,20 @@ private fun AuthenticatedSmartShopApp(
                     }
                 },
                 onRefresh = viewModel::retryLoadShops,
+                onSignOut = onSignOut
+            )
+        } else if (isAppLocked) {
+            val hasAnyPin = ownerPinHash.isNotBlank() || staff.any { it.active && it.pinHash.isNotBlank() }
+            LockScreenOverlay(
+                shopName = shop.name,
+                activeCashierName = activeCashierName.ifBlank { viewModel.currentUserName },
+                hasAnyPinConfigured = hasAnyPin,
+                onUnlockWithPin = viewModel::unlockOrSwitchWithPin,
+                onBypassWhenUnconfigured = {
+                    viewModel.unlockWhenNoPinConfigured()
+                    selectedTab = 4
+                    moreRoute = MoreRoute.SETTINGS
+                },
                 onSignOut = onSignOut
             )
         } else {
@@ -427,7 +470,10 @@ private fun AuthenticatedSmartShopApp(
                                         selectedTab = 4
                                         moreRoute = MoreRoute.EXPENSES
                                     },
-                                    onOpenReports = { selectedTab = 3 },
+                                    onOpenReports = {
+                                        selectedTab = 4
+                                        moreRoute = MoreRoute.REPORTS
+                                    },
                                     onOpenShifts = {
                                         selectedTab = 4
                                         moreRoute = MoreRoute.SHIFTS
@@ -468,10 +514,9 @@ private fun AuthenticatedSmartShopApp(
                                     onNotify = notify
                                 )
 
-                                3 -> ReportsTabHost(
+                                3 -> CustomersTabHost(
                                     viewModel = viewModel,
                                     shop = shop,
-                                    onBack = { selectedTab = 0 },
                                     onNotify = notify
                                 )
 
@@ -484,6 +529,10 @@ private fun AuthenticatedSmartShopApp(
                                     onOpenAddItem = {
                                         autoOpenAddProduct = true
                                         selectedTab = 2
+                                    },
+                                    onOpenPosAfterExchange = {
+                                        moreRoute = MoreRoute.HUB
+                                        selectedTab = 1
                                     },
                                     onSwitchShop = { showShopPicker = true },
                                     onSignOut = onSignOut,
@@ -571,7 +620,7 @@ private fun SellTabHost(
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val confirmScanMode by viewModel.confirmScanMode.collectAsStateWithLifecycle()
     val posGridMode by viewModel.posGridMode.collectAsStateWithLifecycle()
-    val invoiceCount by viewModel.invoiceCount.collectAsStateWithLifecycle()
+    val isCheckingOut by viewModel.isCheckingOut.collectAsStateWithLifecycle()
 
     PosScreen(
         shop = shop,
@@ -588,6 +637,7 @@ private fun SellTabHost(
         onUpdateLineDiscountPrice = viewModel::updateCartLineDiscountAndPrice,
         onUpdateLine = viewModel::updateCartLine,
         onSetBillDiscount = viewModel::setBillDiscount,
+        onSetBillDiscountWithMode = viewModel::setBillDiscountWithMode,
         onSetCustomer = viewModel::setCartCustomer,
         onToggleWholesale = viewModel::toggleWholesalePricing,
         onHoldBill = viewModel::holdCurrentBill,
@@ -601,6 +651,7 @@ private fun SellTabHost(
         nextBillNumber = (shop.lastBillNumber + 1L).toInt().coerceAtLeast(1),
         isGridMode = posGridMode,
         onToggleGridMode = { viewModel.setPosGridMode(!posGridMode) },
+        isCheckingOut = isCheckingOut,
         onReceiptShared = viewModel::markReceiptShared,
         onNotify = onNotify
     )
@@ -636,37 +687,44 @@ private fun ItemsTabHost(
         onOpenScannerForBarcode = onOpenScannerForBarcode,
         onNotify = onNotify,
         autoOpenAddProduct = autoOpenAddProduct,
-        onConsumeAutoOpenAdd = onConsumeAutoOpenAdd
+        onConsumeAutoOpenAdd = onConsumeAutoOpenAdd,
+        onBulkImportCsv = viewModel::bulkImportCsvProducts
     )
 }
 
 @Composable
-private fun ReportsTabHost(
+private fun CustomersTabHost(
     viewModel: SmartShopViewModel,
     shop: Shop,
-    onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
-    val products by viewModel.products.collectAsStateWithLifecycle()
-    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
-    val purchases by viewModel.purchases.collectAsStateWithLifecycle()
-    val expenses by viewModel.expenses.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
-    val shifts by viewModel.shifts.collectAsStateWithLifecycle()
+    val purchases by viewModel.purchases.collectAsStateWithLifecycle()
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val ledgerEntries by viewModel.ledgerEntries.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissions.collectAsStateWithLifecycle()
 
-    ReportsScreen(
+    PartiesScreen(
         shop = shop,
-        products = products,
-        invoices = invoices,
-        purchases = purchases,
-        expenses = expenses,
         customers = customers,
         suppliers = suppliers,
-        shifts = shifts,
-        onBack = onBack,
+        purchases = purchases,
+        products = products,
+        ledgerEntries = ledgerEntries,
+        isOwner = permissions.isOwner,
+        onSaveCustomer = viewModel::saveCustomer,
+        onDeleteCustomer = viewModel::deleteCustomer,
+        onPayCustomerDebt = viewModel::payCustomerDebt,
+        onSaveSupplier = viewModel::saveSupplier,
+        onDeleteSupplier = viewModel::deleteSupplier,
+        onPaySupplierDebt = viewModel::paySupplierDebt,
+        onConfirmPurchase = viewModel::confirmPurchase,
+        onPayPurchaseBalance = viewModel::payPurchaseBalance,
+        onReturnPurchase = viewModel::returnPurchase,
         onNotify = onNotify,
-        showBackButton = false
+        initialTab = 0,
+        onBack = null
     )
 }
 
@@ -678,6 +736,7 @@ private fun MoreTabHost(
     onNavigate: (MoreRoute) -> Unit,
     language: AppLanguage,
     onOpenAddItem: () -> Unit,
+    onOpenPosAfterExchange: () -> Unit,
     onSwitchShop: () -> Unit,
     onSignOut: () -> Unit,
     onNotify: (String) -> Unit
@@ -698,6 +757,16 @@ private fun MoreTabHost(
     val releaseConfig by viewModel.appReleaseConfig.collectAsStateWithLifecycle()
     val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
     val dailySummaryEnabled by viewModel.dailySummaryEnabled.collectAsStateWithLifecycle()
+    val darkMode by viewModel.darkMode.collectAsStateWithLifecycle()
+    val lockEnabled by viewModel.lockEnabled.collectAsStateWithLifecycle()
+    val ownerPinHash by viewModel.ownerPinHash.collectAsStateWithLifecycle()
+    val activeCashierName by viewModel.activeCashierName.collectAsStateWithLifecycle()
+    val lastSyncedAtMillis by viewModel.lastSyncedAtMillis.collectAsStateWithLifecycle()
+    val drawerEntries by viewModel.cashDrawerEntries.collectAsStateWithLifecycle()
+    val branches by viewModel.branches.collectAsStateWithLifecycle()
+    val activeBranch by viewModel.activeBranch.collectAsStateWithLifecycle()
+    val stockTransfers by viewModel.stockTransfers.collectAsStateWithLifecycle()
+    val batches by viewModel.batches.collectAsStateWithLifecycle()
 
     MoreScreen(
         currentRoute = currentRoute,
@@ -721,6 +790,10 @@ private fun MoreTabHost(
         onLanguageChange = viewModel::setLanguage,
         onReturnOrCancel = viewModel::returnOrCancelInvoice,
         onReturnInvoiceItems = viewModel::returnInvoiceItems,
+        onExchangeInvoiceItems = { inv, qtys, reason ->
+            viewModel.startExchangeFromInvoice(inv, qtys, reason)
+            onOpenPosAfterExchange()
+        },
         onAddExpense = viewModel::addExpense,
         onDeleteExpense = viewModel::deleteExpense,
         onSaveCustomer = viewModel::saveCustomer,
@@ -733,9 +806,24 @@ private fun MoreTabHost(
         onPayPurchaseBalance = viewModel::payPurchaseBalance,
         onReturnPurchase = viewModel::returnPurchase,
         onSaveShopSettings = { viewModel.updateShopSettings(it) },
-        onSaveStaff = viewModel::saveStaffMember,
+        onSaveStaff = { id, name, email, uid, role, p1, p2, p3, p4, p5, p6 ->
+            viewModel.saveStaffMember(id, name, email, uid, role, p1, p2, p3, p4, p5, p6)
+        },
+        onSaveStaffExtended = viewModel::saveStaffMember,
         onOpenShift = viewModel::openShift,
         onCloseShift = viewModel::closeShift,
+        drawerEntries = drawerEntries,
+        onRecordDrawerEntry = viewModel::recordCashDrawerEntry,
+        branches = branches,
+        activeBranch = activeBranch,
+        stockTransfers = stockTransfers,
+        batches = batches,
+        onSelectBranch = viewModel::selectBranch,
+        onSaveBranch = viewModel::saveBranch,
+        onDeleteBranch = viewModel::deleteBranch,
+        onRecordTransfer = viewModel::recordStockTransfer,
+        onSaveBatch = viewModel::saveProductBatch,
+        onDeleteBatch = viewModel::deleteProductBatch,
         onAdminUpdateSubscription = viewModel::adminUpdateSubscription,
         releaseConfig = releaseConfig,
         onPublishRelease = viewModel::adminPublishAppRelease,
@@ -745,6 +833,15 @@ private fun MoreTabHost(
         metrics = metrics,
         dailySummaryEnabled = dailySummaryEnabled,
         onToggleDailySummary = viewModel::setDailySummaryEnabled,
+        darkModeEnabled = darkMode,
+        onToggleDarkMode = viewModel::setDarkMode,
+        lockEnabled = lockEnabled,
+        onToggleLockEnabled = viewModel::setLockEnabled,
+        hasOwnerPin = ownerPinHash.isNotBlank(),
+        onSetOwnerPin = viewModel::setOwnerPin,
+        onLockNow = viewModel::lockApp,
+        activeCashierName = activeCashierName,
+        lastSyncedAtMillis = lastSyncedAtMillis,
         onRestoreBackup = viewModel::restoreFromBackup,
         onSwitchShop = onSwitchShop,
         onSignOut = onSignOut,

@@ -53,7 +53,7 @@ object AppUpdateChecker {
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "ZELVO-Android")
+                setRequestProperty("User-Agent", "LankaPOS-Android")
             }
             val code = conn.responseCode
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
@@ -95,7 +95,7 @@ object AppUpdateChecker {
                         latestVersionCode = (currentVersionCode + 1).toLong(),
                         latestVersionName = remoteClean,
                         downloadUrl = finalUrl,
-                        releaseNotes = notes.ifBlank { "New ZELVO update is ready on GitHub." },
+                        releaseNotes = notes.ifBlank { "New LankaPOS update is ready on GitHub." },
                         source = "GitHub Releases"
                     )
                 )
@@ -124,8 +124,8 @@ object AppUpdateChecker {
             latestVersionCode = config.latestVersionCode,
             latestVersionName = config.latestVersionName.ifBlank { "v${config.latestVersionCode}" },
             downloadUrl = safeUrl,
-            releaseNotes = config.releaseNotes.ifBlank { "A newer version of ZELVO is available." },
-            source = "ZELVO Update"
+            releaseNotes = config.releaseNotes.ifBlank { "A newer version of LankaPOS is available." },
+            source = "LankaPOS Update"
         )
     }
 

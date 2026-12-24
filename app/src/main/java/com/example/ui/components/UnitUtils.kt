@@ -92,7 +92,7 @@ object UnitUtils {
 
     fun roundQty(value: Double): Double = (value * 1000.0).roundToLong() / 1000.0
 
-    fun roundMoney(value: Double): Double = (value * 100.0).roundToLong() / 100.0
+    fun roundMoney(value: Double): Double = com.example.util.MoneyUtils.roundMoney(value)
 
     private val qtyFormat = object : ThreadLocal<DecimalFormat>() {
         override fun initialValue(): DecimalFormat = DecimalFormat("#,##0.###")

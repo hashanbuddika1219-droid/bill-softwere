@@ -45,15 +45,21 @@ object ShopBackupHelper {
         shifts: List<Shift>
     ): Result<Unit> = runCatching {
         val root = JSONObject().apply {
-            put("app", "ZELVO")
+            put("app", "LankaPOS")
             put("exportedAt", System.currentTimeMillis())
             put("shop", JSONObject().apply {
                 put("name", shop.name)
                 put("businessType", shop.businessType)
                 put("address", shop.address)
                 put("phone", shop.phone)
+                put("brn", shop.brn)
+                put("tin", shop.tin)
                 put("currency", shop.currency)
+                put("taxEnabled", shop.taxEnabled)
                 put("taxRate", shop.taxRate)
+                put("timeZone", shop.timeZone)
+                put("dateFormat", shop.dateFormat)
+                put("invoicePrefix", shop.invoicePrefix)
                 put("lastBillNumber", shop.lastBillNumber)
             })
             put("products", JSONArray().apply {
@@ -64,15 +70,20 @@ object ShopBackupHelper {
                         put("sku", p.sku)
                         put("category", p.category)
                         put("brand", p.brand)
+                        put("description", p.description)
                         put("purchasePrice", p.purchasePrice)
                         put("sellingPrice", p.sellingPrice)
                         put("wholesalePrice", p.wholesalePrice)
+                        put("specialPrice", p.specialPrice)
                         put("stockQty", p.stockQty)
                         put("minStock", p.minStock)
                         put("maxStock", p.maxStock)
                         put("unit", p.unit)
+                        put("conversionUnit", p.conversionUnit)
+                        put("conversionFactor", p.conversionFactor)
                         put("variant", p.variant)
                         put("batchNumber", p.batchNumber)
+                        put("expiryDateMillis", p.expiryDateMillis ?: 0L)
                         put("supplierName", p.supplierName)
                     })
                 }
@@ -84,6 +95,8 @@ object ShopBackupHelper {
                         put("phone", c.phone)
                         put("address", c.address)
                         put("creditLimit", c.creditLimit)
+                        put("discountPercent", c.discountPercent)
+                        put("outstandingBalance", c.outstandingBalance)
                     })
                 }
             })
@@ -93,6 +106,65 @@ object ShopBackupHelper {
                         put("name", s.name)
                         put("phone", s.phone)
                         put("address", s.address)
+                        put("outstandingBalance", s.outstandingBalance)
+                    })
+                }
+            })
+            put("invoices", JSONArray().apply {
+                invoices.forEach { inv ->
+                    put(JSONObject().apply {
+                        put("invoiceNumber", inv.invoiceNumber)
+                        put("status", inv.status)
+                        put("customerName", inv.customerName)
+                        put("cashierName", inv.cashierName)
+                        put("subtotal", inv.subtotal)
+                        put("itemDiscountTotal", inv.itemDiscountTotal)
+                        put("billDiscount", inv.billDiscount)
+                        put("taxAmount", inv.taxAmount)
+                        put("grandTotal", inv.grandTotal)
+                        put("totalCost", inv.totalCost)
+                        put("profit", inv.profit)
+                        put("paymentMethod", inv.paymentMethod)
+                        put("paidAmount", inv.paidAmount)
+                        put("creditAmount", inv.creditAmount)
+                        put("createdAtMillis", inv.createdAt?.toDate()?.time ?: 0L)
+                    })
+                }
+            })
+            put("purchases", JSONArray().apply {
+                purchases.forEach { po ->
+                    put(JSONObject().apply {
+                        put("purchaseNumber", po.purchaseNumber)
+                        put("supplierName", po.supplierName)
+                        put("totalAmount", po.totalAmount)
+                        put("paidAmount", po.paidAmount)
+                        put("outstandingAmount", po.outstandingAmount)
+                        put("status", po.status)
+                    })
+                }
+            })
+            put("expenses", JSONArray().apply {
+                expenses.forEach { ex ->
+                    put(JSONObject().apply {
+                        put("category", ex.category)
+                        put("title", ex.title)
+                        put("amount", ex.amount)
+                        put("notes", ex.notes)
+                        put("recordedBy", ex.recordedBy)
+                    })
+                }
+            })
+            put("shifts", JSONArray().apply {
+                shifts.forEach { sh ->
+                    put(JSONObject().apply {
+                        put("cashierName", sh.cashierName)
+                        put("status", sh.status)
+                        put("openingCash", sh.openingCash)
+                        put("cashSales", sh.cashSales)
+                        put("cashIn", sh.cashIn)
+                        put("cashOut", sh.cashOut)
+                        put("closingCash", sh.closingCash ?: 0.0)
+                        put("variance", sh.variance)
                     })
                 }
             })
@@ -101,7 +173,7 @@ object ShopBackupHelper {
             put("expensesCount", expenses.size)
             put("shiftsCount", shifts.size)
         }
-        val safeName = shop.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "zelvo" }
+        val safeName = shop.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "lankapos" }
         val file = File(context.cacheDir, "backup_${safeName}_${System.currentTimeMillis()}.json")
         file.writeText(root.toString())
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

@@ -16,14 +16,14 @@ android {
     applicationId = "com.aistudio.smartshoppos.kqvrmn"
     minSdk = 24
     targetSdk = 37
-    versionCode = 4
-    versionName = "2.1"
+    versionCode = 5
+    versionName = "2.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   androidResources {
-    localeFilters += listOf("en", "si")
+    localeFilters += listOf("en", "si", "ta")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

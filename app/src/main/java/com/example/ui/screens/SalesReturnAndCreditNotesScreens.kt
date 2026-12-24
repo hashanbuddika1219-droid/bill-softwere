@@ -86,6 +86,7 @@ fun SalesReturnScreen(
     onBack: () -> Unit,
     onReturnBill: (Invoice, Boolean, String) -> Unit,
     onReturnItems: (Invoice, Map<Int, Double>, String) -> Unit = { _, _, _ -> },
+    onExchangeItems: (Invoice, Map<Int, Double>, String) -> Unit = { _, _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -255,10 +256,14 @@ fun SalesReturnScreen(
         val partialRefundTotal = remember(lines, selectedQtys) {
             selectedQtys.entries.sumOf { (idx, rQty) ->
                 val line = lines.getOrNull(idx) ?: return@sumOf 0.0
-                if (line.qty <= 0.0) 0.0 else (line.total / line.qty) * rQty.coerceIn(0.0, line.qty)
+                val remaining = (line.qty - inv.alreadyReturnedQty(idx)).coerceAtLeast(0.0)
+                if (line.qty <= 0.0) 0.0 else (line.total / line.qty) * rQty.coerceIn(0.0, remaining)
             }
         }
-        val refundTotal = if (mode == 0) inv.grandTotal else partialRefundTotal
+        val remainingFullTotal = remember(inv) {
+            (inv.grandTotal - inv.returnedTotal).coerceAtLeast(0.0)
+        }
+        val refundTotal = if (mode == 0) remainingFullTotal else partialRefundTotal
         val canConfirm = mode == 0 || selectedQtys.values.any { it > 0.0 }
 
         AlertDialog(
@@ -279,20 +284,22 @@ fun SalesReturnScreen(
                         text = if (mode == 0) {
                             "Marks the full bill as RETURNED, restores all item stock, and adjusts customer due."
                         } else {
-                            "Select specific items and quantities to return and restock."
+                            "Select specific items and quantities to return, restock, or exchange in POS."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSecondary
                     )
                     HorizontalDivider(color = BorderHairline)
                     lines.forEachIndexed { idx, item ->
+                        val alreadyReturned = inv.alreadyReturnedQty(idx)
+                        val remaining = (item.qty - alreadyReturned).coerceAtLeast(0.0)
                         if (mode == 0) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "${item.name} (${formatQty(item.qty)} ${item.unit})",
+                                    text = "${item.name} (${formatQty(remaining)}/${formatQty(item.qty)} ${item.unit})",
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -305,7 +312,7 @@ fun SalesReturnScreen(
                                 )
                             }
                         } else {
-                            val rQty = selectedQtys[idx] ?: 0.0
+                            val rQty = (selectedQtys[idx] ?: 0.0).coerceAtMost(remaining)
                             val checked = rQty > 0.0
                             val step = if (com.example.ui.components.UnitUtils.isWeightOrVolumeOrLength(item.unit)) 0.25 else 1.0
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -315,9 +322,10 @@ fun SalesReturnScreen(
                                 ) {
                                     Checkbox(
                                         checked = checked,
+                                        enabled = remaining > 0.0001,
                                         onCheckedChange = { isChecked ->
-                                            selectedQtys = if (isChecked) {
-                                                selectedQtys + (idx to item.qty)
+                                            selectedQtys = if (isChecked && remaining > 0.0001) {
+                                                selectedQtys + (idx to remaining)
                                             } else {
                                                 selectedQtys - idx
                                             }
@@ -328,8 +336,9 @@ fun SalesReturnScreen(
                                             text = item.name,
                                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                                         )
+                                        val returnedNote = if (alreadyReturned > 0.0001) " • Returned: ${formatQty(alreadyReturned)}" else ""
                                         Text(
-                                            text = "Bought: ${formatQty(item.qty)} ${item.unit} • ${formatMoney(item.total, cur)}",
+                                            text = "Available: ${formatQty(remaining)}/${formatQty(item.qty)} ${item.unit}$returnedNote",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = InkSecondary
                                         )
@@ -360,7 +369,7 @@ fun SalesReturnScreen(
                                             )
                                             IconButton(
                                                 onClick = {
-                                                    val next = (rQty + step).coerceAtMost(item.qty)
+                                                    val next = (rQty + step).coerceAtMost(remaining)
                                                     selectedQtys = selectedQtys + (idx to next)
                                                 }
                                             ) {
@@ -394,6 +403,19 @@ fun SalesReturnScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (mode == 1 && selectedQtys.values.any { it > 0.0 }) {
+                        OutlinedButton(
+                            onClick = {
+                                val finalReason = reason.trim().ifBlank { "Customer exchange" }
+                                val filtered = selectedQtys.filterValues { it > 0.0 }
+                                onExchangeItems(inv, filtered, finalReason)
+                                returningInvoice = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(strings.exchange)
+                        }
+                    }
                 }
             },
             confirmButton = {

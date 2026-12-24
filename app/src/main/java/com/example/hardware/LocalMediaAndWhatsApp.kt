@@ -17,7 +17,7 @@ object LocalMediaHelper {
     private const val LOGO_DIR = "shop_logos"
     private const val PRODUCT_IMG_DIR = "product_photos"
     const val DEFAULT_RECEIPT_FOOTER = "Thank you! Come again.\nස්තූතියි! නැවත එන්න!"
-    const val SYSTEM_BRANDING_LINE = "System by ZELVO"
+    const val SYSTEM_BRANDING_LINE = "Powered by LankaPOS"
 
     private fun logoFile(context: Context, shopId: String): File {
         val dir = File(context.filesDir, LOGO_DIR).apply { mkdirs() }
@@ -104,12 +104,14 @@ object LocalMediaHelper {
     fun formatReceiptText(shop: Shop, invoice: Invoice): String {
         val cur = shop.currency
         val sb = StringBuilder()
-        sb.appendLine("*${shop.name.ifBlank { "ZELVO" }}*")
+        sb.appendLine("*${shop.name.ifBlank { "LankaPOS" }}*")
         if (shop.receiptHeader.isNotBlank() && shop.receiptHeader.trim() != shop.name.trim()) {
             sb.appendLine(shop.receiptHeader.trim())
         }
         if (shop.address.isNotBlank()) sb.appendLine(shop.address)
         if (shop.phone.isNotBlank()) sb.appendLine("Tel: ${shop.phone}")
+        if (shop.brn.isNotBlank()) sb.appendLine("BRN: ${shop.brn}")
+        if (shop.tin.isNotBlank()) sb.appendLine("TIN: ${shop.tin}")
         sb.appendLine("━━━━━━━━━━━━━━")
         sb.appendLine("Bill: *${invoice.invoiceNumber}*")
         sb.appendLine("Date: ${formatDateTime(invoice.createdAt?.toDate())}")

@@ -140,7 +140,8 @@ fun InventoryScreen(
     onOpenScannerForBarcode: ((String) -> Unit) -> Unit,
     onNotify: (String) -> Unit,
     autoOpenAddProduct: Boolean = false,
-    onConsumeAutoOpenAdd: () -> Unit = {}
+    onConsumeAutoOpenAdd: () -> Unit = {},
+    onBulkImportCsv: ((List<com.example.export.CsvImportRow>) -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -156,6 +157,23 @@ fun InventoryScreen(
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var labelTarget by remember { mutableStateOf<Product?>(null) }
     var deleteConfirm by remember { mutableStateOf<Product?>(null) }
+    var pendingCsvRows by remember { mutableStateOf<List<com.example.export.CsvImportRow>?>(null) }
+
+    val csvImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            com.example.export.CsvImportHelper.parseCsvFromUri(context, uri)
+                .onSuccess { res ->
+                    if (res.rows.isEmpty()) {
+                        onNotify(res.errors.firstOrNull() ?: "No valid product rows found in CSV.")
+                    } else {
+                        pendingCsvRows = res.rows
+                    }
+                }
+                .onFailure { onNotify(it.localizedMessage ?: "CSV import failed") }
+        }
+    }
 
     LaunchedEffect(prefillNewBarcode) {
         if (!prefillNewBarcode.isNullOrBlank()) {
@@ -186,15 +204,18 @@ fun InventoryScreen(
             for (p in products) put(p.id, p.unit)
         }
     }
-    val filtered = remember(products, search, selectedTab, thirtyDays) {
+    val nowMs = remember { System.currentTimeMillis() }
+    var visibleLimit by remember(search, selectedTab) { mutableIntStateOf(80) }
+    val filtered = remember(products, search, selectedTab, thirtyDays, nowMs) {
         val q = search.trim()
         products.filter { p ->
-            val qOk = q.isEmpty() || p.name.contains(q, true) || p.barcode.contains(q, true) || p.sku.contains(q, true)
+            val qOk = q.isEmpty() || p.name.contains(q, true) || p.barcode.contains(q, true) || p.sku.contains(q, true) || p.extraBarcodes.any { it.contains(q, true) }
             val tabOk = when (selectedTab) {
                 1 -> p.stockQty > 0 && p.stockQty <= p.minStock
                 2 -> p.stockQty <= 0
                 3 -> p.maxStock > 0 && p.stockQty > p.maxStock
-                4 -> p.expiryDateMillis != null && p.expiryDateMillis in 1..thirtyDays
+                4 -> p.expiryDateMillis != null && p.expiryDateMillis in nowMs..thirtyDays
+                5 -> p.expiryDateMillis != null && p.expiryDateMillis in 1 until nowMs
                 else -> true
             }
             qOk && tabOk
@@ -208,6 +229,7 @@ fun InventoryScreen(
             strings.outOfStock,
             strings.overstock,
             strings.expiring,
+            "Expired",
             strings.stockMovements
         )
     }
@@ -239,13 +261,20 @@ fun InventoryScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            ReportExporter.exportInventoryCsv(context, shop, products)
-                                .onFailure { onNotify(it.localizedMessage ?: "Export failed") }
+                    Row {
+                        if (onBulkImportCsv != null) {
+                            IconButton(onClick = { csvImportLauncher.launch(arrayOf("text/*", "application/csv", "*/*")) }) {
+                                Icon(androidx.compose.material.icons.Icons.Default.Inventory2, contentDescription = strings.importCsv)
+                            }
                         }
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = strings.exportCsv)
+                        IconButton(
+                            onClick = {
+                                ReportExporter.exportInventoryCsv(context, shop, products)
+                                    .onFailure { onNotify(it.localizedMessage ?: "Export failed") }
+                            }
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = strings.exportCsv)
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -278,7 +307,7 @@ fun InventoryScreen(
             }
             HorizontalDivider(color = com.example.ui.theme.BorderHairline)
 
-            if (selectedTab == 5) {
+            if (selectedTab == 6) {
                 if (movements.isEmpty()) {
                     EmptyStatePanel(Icons.Default.Exposure, strings.noData, "Stock sales, purchases, and adjustments appear here.")
                 } else {
@@ -314,11 +343,12 @@ fun InventoryScreen(
                 if (filtered.isEmpty()) {
                     EmptyStatePanel(Icons.Default.Inventory2, strings.noData, "Tap + to add your first product quickly.")
                 } else {
+                    val visibleItems = remember(filtered, visibleLimit) { filtered.take(visibleLimit) }
                     LazyColumn(
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filtered, key = { it.id }, contentType = { "product" }) { p ->
+                        items(visibleItems, key = { it.id }, contentType = { "product" }) { p ->
                             val badgeColor = when {
                                 p.stockQty <= 0 -> StatusDanger
                                 p.stockQty <= p.minStock -> StatusWarning
@@ -441,6 +471,16 @@ fun InventoryScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                        if (filtered.size > visibleItems.size) {
+                            item(key = "load_more_products") {
+                                OutlinedButton(
+                                    onClick = { visibleLimit += 80 },
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                                ) {
+                                    Text("Load more (${visibleItems.size} of ${filtered.size})")
                                 }
                             }
                         }
@@ -862,16 +902,29 @@ private fun ProductEditorDialog(
                             label = { Text(strings.barcode) },
                             placeholder = { Text("Scan or type code") },
                             isError = duplicateBarcode,
-                            trailingIcon = if (ProductBarcodeLookup.isValidLookupBarcode(barcode) && !duplicateBarcode) {
-                                {
-                                    IconButton(
-                                        onClick = { triggerBarcodeAutoFill(barcode, forceOverwriteName = true) },
-                                        modifier = Modifier.testTag("barcode_autofill_button")
-                                    ) {
-                                        Icon(Icons.Default.AutoFixHigh, contentDescription = "Auto-fill product name", tint = BrandTeal)
+                            trailingIcon = when {
+                                ProductBarcodeLookup.isValidLookupBarcode(barcode) && !duplicateBarcode -> {
+                                    {
+                                        IconButton(
+                                            onClick = { triggerBarcodeAutoFill(barcode, forceOverwriteName = true) },
+                                            modifier = Modifier.testTag("barcode_autofill_button")
+                                        ) {
+                                            Icon(Icons.Default.AutoFixHigh, contentDescription = "Auto-fill product name", tint = BrandTeal)
+                                        }
                                     }
                                 }
-                            } else null,
+                                barcode.isBlank() -> {
+                                    {
+                                        IconButton(
+                                            onClick = { barcode = BarcodeGenerator.generateEan13() },
+                                            modifier = Modifier.testTag("barcode_generate_ean13_button")
+                                        ) {
+                                            Icon(Icons.Default.QrCode2, contentDescription = "Generate EAN-13 barcode", tint = BrandTeal)
+                                        }
+                                    }
+                                }
+                                else -> null
+                            },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                             modifier = Modifier

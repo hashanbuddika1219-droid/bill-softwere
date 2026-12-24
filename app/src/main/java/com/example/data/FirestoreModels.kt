@@ -22,7 +22,7 @@ enum class BusinessType(val label: String) {
 }
 
 enum class PrinterType {
-    NONE, BLUETOOTH, WIFI, USB;
+    NONE, BLUETOOTH, BLE, WIFI, USB;
 
     companion object {
         fun safeValueOf(raw: String?): PrinterType =
@@ -67,7 +67,25 @@ enum class InvoiceStatus {
 }
 
 enum class MovementType {
-    SALE, PURCHASE, RETURN, PURCHASE_RETURN, ADJUSTMENT, CANCEL_RESTORE
+    SALE, PURCHASE, RETURN, PURCHASE_RETURN, ADJUSTMENT, CANCEL_RESTORE, TRANSFER_OUT, TRANSFER_IN, EXCHANGE
+}
+
+enum class PurchaseStatus {
+    DRAFT, ORDERED, CONFIRMED, RETURNED;
+
+    companion object {
+        fun safeValueOf(raw: String?): PurchaseStatus =
+            entries.firstOrNull { it.name == raw } ?: CONFIRMED
+    }
+}
+
+enum class CashDrawerEntryType {
+    OPENING, CASH_IN, CASH_OUT, EXPENSE, REFUND, CLOSING;
+
+    companion object {
+        fun safeValueOf(raw: String?): CashDrawerEntryType =
+            entries.firstOrNull { it.name == raw } ?: CASH_IN
+    }
 }
 
 enum class ExpenseCategory(val label: String) {
@@ -75,6 +93,7 @@ enum class ExpenseCategory(val label: String) {
     RENT("Rent"),
     SALARY("Salary"),
     TRANSPORT("Transport"),
+    SUPPLIES("Supplies"),
     OTHER("Other");
 
     companion object {
@@ -87,7 +106,8 @@ enum class StaffRole(val label: String) {
     OWNER("Owner"),
     MANAGER("Manager"),
     CASHIER("Cashier"),
-    STOCK_MANAGER("Stock Manager");
+    STOCK_MANAGER("Inventory Manager"),
+    CUSTOM("Custom Role");
 
     companion object {
         fun safeValueOf(raw: String?): StaffRole =
@@ -118,8 +138,16 @@ data class Shop(
     val businessType: String = BusinessType.GROCERY.name,
     val address: String = "",
     val phone: String = "",
+    val brn: String = "",
+    val tin: String = "",
     val currency: String = "LKR",
+    val taxEnabled: Boolean = false,
     val taxRate: Double = 0.0,
+    val timeZone: String = "Asia/Colombo",
+    val dateFormat: String = "dd/MM/yyyy",
+    val invoicePrefix: String = "INV",
+    val defaultPaymentMethod: String = PaymentMethod.CASH.name,
+    val activeBranchName: String = "Main Branch",
     val receiptHeader: String = "",
     val receiptFooter: String = "Thank you! Come again.\nස්තූතියි! නැවත එන්න!",
     val paperWidthMm: Long = 58L,
@@ -135,7 +163,10 @@ data class Shop(
     val lastBillNumber: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    /** Tax applies only when explicitly enabled by the business and rate > 0. */
+    val effectiveTaxRate: Double get() = if (taxEnabled && taxRate > 0.0) taxRate else 0.0
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -146,20 +177,28 @@ data class Product(
     val memberUids: List<String> = emptyList(),
     val name: String = "",
     val barcode: String = "",
+    val extraBarcodes: List<String> = emptyList(),
     val sku: String = "",
     val category: String = "General",
     val brand: String = "",
+    val description: String = "",
     val purchasePrice: Double = 0.0,
     val sellingPrice: Double = 0.0,
     val wholesalePrice: Double = 0.0,
+    val specialPrice: Double = 0.0,
+    val wholesaleMinQty: Double = 0.0,
     val stockQty: Double = 0.0,
     val minStock: Double = 5.0,
     val maxStock: Double = 500.0,
     val unit: String = "pcs",
+    val conversionUnit: String = "",
+    val conversionFactor: Double = 0.0,
     val variant: String = "",
     val batchNumber: String = "",
+    val manufacturingDateMillis: Long? = null,
     val expiryDateMillis: Long? = null,
     val supplierName: String = "",
+    val branchId: String = "",
     val imageUri: String = "",
     val soldCount: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -179,6 +218,7 @@ data class StockMovement(
     val qtyDelta: Double = 0.0,
     val reason: String = "",
     val referenceId: String = "",
+    val branchId: String = "",
     val actorName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -194,6 +234,7 @@ data class BillLineItem(
     val purchasePrice: Double = 0.0,
     val unitPrice: Double = 0.0,
     val discount: Double = 0.0,
+    val discountPercent: Double = 0.0,
     val total: Double = 0.0
 )
 
@@ -220,6 +261,7 @@ fun mapToBillLineItem(raw: Any?): BillLineItem? {
         purchasePrice = (map["purchasePrice"] as? Number)?.toDouble() ?: 0.0,
         unitPrice = (map["unitPrice"] as? Number)?.toDouble() ?: 0.0,
         discount = (map["discount"] as? Number)?.toDouble() ?: 0.0,
+        discountPercent = (map["discountPercent"] as? Number)?.toDouble() ?: 0.0,
         total = (map["total"] as? Number)?.toDouble() ?: 0.0
     )
 }
@@ -235,15 +277,21 @@ data class Invoice(
     val status: String = InvoiceStatus.COMPLETED.name,
     val customerId: String = "",
     val customerName: String = "",
+    val cashierUid: String = "",
     val cashierName: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
     val items: List<Map<String, Any>> = emptyList(),
     val subtotal: Double = 0.0,
     val itemDiscountTotal: Double = 0.0,
     val billDiscount: Double = 0.0,
+    val billDiscountPercent: Double = 0.0,
     val taxAmount: Double = 0.0,
     val grandTotal: Double = 0.0,
     val totalCost: Double = 0.0,
     val profit: Double = 0.0,
+    val returnedTotal: Double = 0.0,
+    val returnedItemQtys: Map<String, Double> = emptyMap(),
     val paymentMethod: String = PaymentMethod.CASH.name,
     val cashPaid: Double = 0.0,
     val cardPaid: Double = 0.0,
@@ -251,11 +299,13 @@ data class Invoice(
     val paidAmount: Double = 0.0,
     val creditAmount: Double = 0.0,
     val changeAmount: Double = 0.0,
+    val exchangeRefInvoiceId: String = "",
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun parsedItems(): List<BillLineItem> = items.mapNotNull(::mapToBillLineItem)
+    fun alreadyReturnedQty(index: Int): Double = returnedItemQtys[index.toString()] ?: 0.0
 }
 
 @Keep
@@ -287,6 +337,7 @@ data class Customer(
     val phone: String = "",
     val address: String = "",
     val creditLimit: Double = 0.0,
+    val discountPercent: Double = 0.0,
     val totalPurchases: Double = 0.0,
     val totalPaid: Double = 0.0,
     val outstandingBalance: Double = 0.0,
@@ -327,7 +378,7 @@ data class Purchase(
     val totalAmount: Double = 0.0,
     val paidAmount: Double = 0.0,
     val outstandingAmount: Double = 0.0,
-    val status: String = "CONFIRMED",
+    val status: String = PurchaseStatus.CONFIRMED.name,
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -347,6 +398,7 @@ data class Expense(
     val amount: Double = 0.0,
     val notes: String = "",
     val recordedBy: String = "",
+    val deductFromDrawer: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -379,12 +431,18 @@ data class StaffMember(
     val name: String = "",
     val email: String = "",
     val role: String = StaffRole.CASHIER.name,
+    val pinHash: String = "",
+    val pinSalt: String = "",
     val canOverridePrice: Boolean = false,
+    val canApplyDiscount: Boolean = true,
+    val maxDiscountPercent: Double = 10.0,
     val canCancelBills: Boolean = false,
     val canDeleteProducts: Boolean = false,
     val canManageStock: Boolean = true,
     val canViewReports: Boolean = false,
     val canManageExpenses: Boolean = false,
+    val canManageSettings: Boolean = false,
+    val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -396,16 +454,92 @@ data class Shift(
     val shopId: String = "",
     val ownerId: String = "",
     val memberUids: List<String> = emptyList(),
+    val cashierUid: String = "",
     val cashierName: String = "",
+    val branchId: String = "",
     val status: String = "OPEN",
     val openingCash: Double = 0.0,
     val closingCash: Double? = null,
     val expectedCash: Double? = null,
     val cashSales: Double = 0.0,
+    val cashIn: Double = 0.0,
+    val cashOut: Double = 0.0,
+    val refundTotal: Double = 0.0,
+    val variance: Double = 0.0,
+    val notes: String = "",
     @ServerTimestamp val openedAt: Timestamp? = null,
     val closedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CashDrawerEntry(
+    @DocumentId val id: String = "",
+    val shopId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val shiftId: String = "",
+    val type: String = CashDrawerEntryType.CASH_IN.name,
+    val amount: Double = 0.0,
+    val reason: String = "",
+    val actorName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Branch(
+    @DocumentId val id: String = "",
+    val shopId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val address: String = "",
+    val phone: String = "",
+    val isDefault: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ProductBatch(
+    @DocumentId val id: String = "",
+    val shopId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val productId: String = "",
+    val productName: String = "",
+    val branchId: String = "",
+    val batchNumber: String = "",
+    val qty: Double = 0.0,
+    val purchasePrice: Double = 0.0,
+    val manufacturingDateMillis: Long? = null,
+    val expiryDateMillis: Long? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StockTransfer(
+    @DocumentId val id: String = "",
+    val shopId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val fromBranchId: String = "",
+    val fromBranchName: String = "",
+    val toBranchId: String = "",
+    val toBranchName: String = "",
+    val productId: String = "",
+    val productName: String = "",
+    val qty: Double = 0.0,
+    val notes: String = "",
+    val actorName: String = "",
+    val status: String = "COMPLETED",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep

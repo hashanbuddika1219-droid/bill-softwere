@@ -4,7 +4,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 
 enum class AppLanguage(val code: String, val displayLabel: String) {
     ENGLISH("en", "English"),
-    SINHALA("si", "සිංහල");
+    SINHALA("si", "සිංහල"),
+    TAMIL("ta", "தமிழ்");
 
     companion object {
         fun fromCode(code: String?): AppLanguage =
@@ -221,11 +222,27 @@ data class AppStrings(
     val shopLogo: String,
     val usbPrinter: String,
     val backupRestore: String,
-    val dailySummaryAlert: String
+    val dailySummaryAlert: String,
+    // LankaPOS Ultimate additions
+    val navCustomers: String = "Customers",
+    val businessProfiles: String = "Business Profiles",
+    val lockScreen: String = "Lock Screen",
+    val appSettings: String = "App Settings",
+    val systemStatus: String = "System Status",
+    val branches: String = "Branches & Transfers",
+    val batches: String = "Batches & Expiry",
+    val importCsv: String = "Import CSV",
+    val exchange: String = "Exchange",
+    val darkMode: String = "Dark Mode",
+    val enableTax: String = "Enable Tax",
+    val cashIn: String = "Cash In",
+    val cashOut: String = "Cash Out",
+    val switchCashier: String = "Switch Cashier",
+    val unlockWithPin: String = "Enter PIN to Unlock"
 )
 
 val EnglishStrings = AppStrings(
-    appName = "ZELVO",
+    appName = "LankaPOS",
     signInTitle = "Run your entire shop from your phone",
     signInSubtitle = "Fast barcode billing, real thermal receipt printing, stock alerts, credit ledgers, and offline sync.",
     signInWithGoogle = "Sign in with Google",
@@ -258,7 +275,7 @@ val EnglishStrings = AppStrings(
     offlineSynced = "Synced",
     switchShop = "Switch Shop",
     signOut = "Sign Out",
-    setupShopTitle = "ZELVO Workspaces",
+    setupShopTitle = "LankaPOS Workspaces",
     createShop = "Register New Shop",
     shopName = "Shop Name",
     businessType = "Business Type",
@@ -377,13 +394,13 @@ val EnglishStrings = AppStrings(
     kickDrawer = "Open Cash Drawer",
     autoPrintLabel = "Auto-print receipt after checkout",
     paperWidth = "Paper Width",
-    connectPrinter = "Save Printer",
-    discoverBluetooth = "Refresh Paired Bluetooth Devices",
+    connectPrinter = "Save & Test Printer",
+    discoverBluetooth = "Discover Bluetooth Printers",
     wifiIpAddress = "Printer IP Address",
     wifiPort = "TCP Port",
-    navHome = "Home",
-    navSell = "Sell",
-    navItems = "Items",
+    navHome = "Dashboard",
+    navSell = "POS",
+    navItems = "Inventory",
     navReports = "Reports",
     goodMorning = "Good morning",
     goodAfternoon = "Good afternoon",
@@ -410,10 +427,10 @@ val EnglishStrings = AppStrings(
     peopleSection = "People",
     shopSystemSection = "Shop & system",
     appSection = "App",
-    unlockPro = "Unlock ZELVO Pro",
+    unlockPro = "LankaPOS Pro Plan",
     addItem = "Add Item",
     updateStock = "Update stock",
-    settingsLabel = "Settings",
+    settingsLabel = "App Settings",
     helpSupport = "Help & Support",
     quickSale = "Quick Sale",
     typePrice = "Type a price",
@@ -428,7 +445,7 @@ val EnglishStrings = AppStrings(
 )
 
 val SinhalaStrings = AppStrings(
-    appName = "ZELVO",
+    appName = "LankaPOS",
     signInTitle = "ඔබේ මුළු ව්‍යාපාරයම දුරකථනයෙන් කළමනාකරණය කරන්න",
     signInSubtitle = "වේගවත් බාර්කෝඩ් බිල්පත්, තර්මල් ප්‍රින්ටින්, තොග අනතුරු ඇඟවීම්, ණය ලේජර් සහ ඔෆ්ලයින් සින්ක්.",
     signInWithGoogle = "Google සමඟ පිවිසෙන්න",
@@ -436,7 +453,7 @@ val SinhalaStrings = AppStrings(
     offlineReadyNote = "ආරක්ෂිත ඔෆ්ලයින් දත්ත සමුදාය සහ බහු-වෙළඳසැල් වෙන්කිරීම",
     language = "භාෂාව",
     navDashboard = "මුල්පිටුව",
-    navPos = "බිල්පත්",
+    navPos = "POS",
     navInventory = "තොග",
     navParties = "ගනුදෙනුකරුවන්",
     navMore = "තවත්",
@@ -461,7 +478,7 @@ val SinhalaStrings = AppStrings(
     offlineSynced = "සින්ක් විය",
     switchShop = "වෙළඳසැල මාරු කරන්න",
     signOut = "ඉවත් වන්න",
-    setupShopTitle = "ZELVO වෙළඳසැල්",
+    setupShopTitle = "LankaPOS වෙළඳසැල්",
     createShop = "නව වෙළඳසැලක් ලියාපදිංචි කරන්න",
     shopName = "වෙළඳසැලේ නම",
     businessType = "ව්‍යාපාර වර්ගය",
@@ -613,10 +630,10 @@ val SinhalaStrings = AppStrings(
     peopleSection = "පුද්ගලයින්",
     shopSystemSection = "වෙළඳසැල සහ පද්ධතිය",
     appSection = "යෙදුම",
-    unlockPro = "ZELVO Pro ගන්න",
+    unlockPro = "LankaPOS Pro ගන්න",
     addItem = "භාණ්ඩයක් එක් කරන්න",
     updateStock = "තොග යාවත්කාලීන",
-    settingsLabel = "සැකසුම්",
+    settingsLabel = "යෙදුම් සැකසුම්",
     helpSupport = "උදව් සහ සහාය",
     quickSale = "ක්ෂණික බිල",
     typePrice = "මිල ටයිප් කරන්න",
@@ -627,10 +644,28 @@ val SinhalaStrings = AppStrings(
     shopLogo = "බිල්පත් ලාංඡනය",
     usbPrinter = "USB ප්‍රින්ටර්",
     backupRestore = "සම්පූර්ණ Backup & Restore",
-    dailySummaryAlert = "දෛනික විකුණුම් දැනුම්දීම"
+    dailySummaryAlert = "දෛනික විකුණුම් දැනුම්දීම",
+    navCustomers = "ගනුදෙනුකරුවන්",
+    businessProfiles = "ව්‍යාපාර පැතිකඩ",
+    lockScreen = "අගුළු තිරය",
+    appSettings = "යෙදුම් සැකසුම්",
+    systemStatus = "පද්ධති තත්ත්වය",
+    branches = "ශාඛා සහ මාරු කිරීම්",
+    batches = "කණ්ඩායම් සහ කල් ඉකුත්වීම්",
+    importCsv = "CSV ආයාත කරන්න",
+    exchange = "හුවමාරුව",
+    darkMode = "අඳුරු තේමාව",
+    enableTax = "බදු සක්‍රීය කරන්න",
+    cashIn = "මුදල් ඇතුළට",
+    cashOut = "මුදල් පිටතට",
+    switchCashier = "කැෂියර් මාරු කරන්න",
+    unlockWithPin = "අගුළු හැරීමට PIN අංකය ඇතුළත් කරන්න"
 )
 
-fun stringsFor(language: AppLanguage): AppStrings =
-    if (language == AppLanguage.SINHALA) SinhalaStrings else EnglishStrings
+fun stringsFor(language: AppLanguage): AppStrings = when (language) {
+    AppLanguage.ENGLISH -> EnglishStrings
+    AppLanguage.SINHALA -> SinhalaStrings
+    AppLanguage.TAMIL -> TamilStrings
+}
 
 val LocalAppStrings = staticCompositionLocalOf { EnglishStrings }

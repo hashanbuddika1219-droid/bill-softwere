@@ -22,6 +22,13 @@ class ShopPreferences(private val context: Context) {
     private fun keyHideGetStarted(shopId: String) = booleanPreferencesKey("hide_get_started_$shopId")
     private fun keyReceiptShared(shopId: String) = booleanPreferencesKey("receipt_shared_$shopId")
     private val keyDailySummary = booleanPreferencesKey("daily_summary_enabled")
+    private val keyDarkMode = booleanPreferencesKey("dark_mode_enabled")
+    private val keyLockEnabled = booleanPreferencesKey("lock_screen_enabled")
+    private val keyAutoLockMinutes = stringPreferencesKey("auto_lock_minutes")
+    private val keyOwnerPinHash = stringPreferencesKey("owner_pin_hash")
+    private val keyOwnerPinSalt = stringPreferencesKey("owner_pin_salt")
+    private fun keyActiveBranchId(shopId: String) = stringPreferencesKey("active_branch_id_$shopId")
+    private val keySavedPrintersJson = stringPreferencesKey("saved_printers_json")
 
     val languageFlow: Flow<AppLanguage> = context.applicationContext.smartShopDataStore.data
         .map { prefs -> AppLanguage.fromCode(prefs[keyLanguage]) }
@@ -31,6 +38,27 @@ class ShopPreferences(private val context: Context) {
 
     val dailySummaryEnabledFlow: Flow<Boolean> = context.applicationContext.smartShopDataStore.data
         .map { prefs -> prefs[keyDailySummary] ?: false }
+
+    val darkModeFlow: Flow<Boolean> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyDarkMode] ?: false }
+
+    val lockEnabledFlow: Flow<Boolean> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyLockEnabled] ?: false }
+
+    val autoLockMinutesFlow: Flow<Int> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyAutoLockMinutes]?.toIntOrNull() ?: 5 }
+
+    val ownerPinHashFlow: Flow<String> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyOwnerPinHash] ?: "" }
+
+    val ownerPinSaltFlow: Flow<String> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyOwnerPinSalt] ?: "" }
+
+    val savedPrintersJsonFlow: Flow<String> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keySavedPrintersJson] ?: "[]" }
+
+    fun activeBranchIdFlow(shopId: String): Flow<String> = context.applicationContext.smartShopDataStore.data
+        .map { prefs -> prefs[keyActiveBranchId(shopId)] ?: "" }
 
     fun activeShopIdFlow(userId: String): Flow<String> = context.applicationContext.smartShopDataStore.data
         .map { prefs -> prefs[keyActiveShopId(userId)] ?: "" }
@@ -62,6 +90,43 @@ class ShopPreferences(private val context: Context) {
     suspend fun setDailySummaryEnabled(enabled: Boolean) {
         context.applicationContext.smartShopDataStore.edit { prefs ->
             prefs[keyDailySummary] = enabled
+        }
+    }
+
+    suspend fun setDarkMode(enabled: Boolean) {
+        context.applicationContext.smartShopDataStore.edit { prefs ->
+            prefs[keyDarkMode] = enabled
+        }
+    }
+
+    suspend fun setLockEnabled(enabled: Boolean) {
+        context.applicationContext.smartShopDataStore.edit { prefs ->
+            prefs[keyLockEnabled] = enabled
+        }
+    }
+
+    suspend fun setAutoLockMinutes(minutes: Int) {
+        context.applicationContext.smartShopDataStore.edit { prefs ->
+            prefs[keyAutoLockMinutes] = minutes.coerceIn(0, 120).toString()
+        }
+    }
+
+    suspend fun setOwnerPinHash(hash: String, salt: String) {
+        context.applicationContext.smartShopDataStore.edit { prefs ->
+            prefs[keyOwnerPinHash] = hash
+            prefs[keyOwnerPinSalt] = salt
+        }
+    }
+
+    suspend fun setActiveBranchId(shopId: String, branchId: String) {
+        context.applicationContext.smartShopDataStore.edit { prefs ->
+            prefs[keyActiveBranchId(shopId)] = branchId
+        }
+    }
+
+    suspend fun setSavedPrintersJson(json: String) {
+        context.applicationContext.smartShopDataStore.edit { prefs ->
+            prefs[keySavedPrintersJson] = json
         }
     }
 

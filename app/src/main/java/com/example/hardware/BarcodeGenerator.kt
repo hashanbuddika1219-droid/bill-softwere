@@ -10,6 +10,24 @@ import com.google.zxing.MultiFormatWriter
 import com.google.zxing.common.BitMatrix
 
 object BarcodeGenerator {
+    fun calculateEan13CheckDigit(first12Digits: String): Int {
+        val clean = first12Digits.filter { it.isDigit() }.padEnd(12, '0').take(12)
+        var sum = 0
+        for (i in 0 until 12) {
+            val digit = clean[i] - '0'
+            sum += if (i % 2 == 0) digit else digit * 3
+        }
+        return (10 - (sum % 10)) % 10
+    }
+
+    /** Generates a valid internal-use EAN-13 barcode using prefix 200 (in-store retail range). */
+    fun generateEan13(seedMillis: Long = System.currentTimeMillis()): String {
+        val rand = (Math.random() * 900.0).toInt() + 100
+        val core = "200" + ((seedMillis % 1_000_000L).toString().padStart(6, '0')) + rand.toString()
+        val first12 = core.take(12)
+        return first12 + calculateEan13CheckDigit(first12)
+    }
+
     fun generateBarcodeBitmap(
         content: String,
         widthPx: Int = 360,

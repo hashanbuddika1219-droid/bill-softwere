@@ -71,6 +71,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -130,6 +135,7 @@ fun PosScreen(
     onUpdateLineDiscountPrice: (Int, Double, Double) -> Unit,
     onUpdateLine: (Int, Double, Double, Double) -> Unit = { i, _, p, d -> onUpdateLineDiscountPrice(i, p, d) },
     onSetBillDiscount: (Double) -> Unit,
+    onSetBillDiscountWithMode: (Double, Boolean) -> Unit = { v, _ -> onSetBillDiscount(v) },
     onSetCustomer: (Customer?) -> Unit,
     onToggleWholesale: () -> Unit,
     onHoldBill: (String) -> Unit,
@@ -143,6 +149,7 @@ fun PosScreen(
     nextBillNumber: Int = 1,
     isGridMode: Boolean = true,
     onToggleGridMode: () -> Unit = {},
+    isCheckingOut: Boolean = false,
     onReceiptShared: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
@@ -150,6 +157,7 @@ fun PosScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cur = shop.currency
+    val effectiveTaxRate = shop.effectiveTaxRate
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -515,15 +523,16 @@ fun PosScreen(
                     Icon(
                         imageVector = Icons.Default.ShoppingCart,
                         contentDescription = null,
-                        tint = if (hasCartItems) Color(0xFF052E16) else InkSecondary
+                        tint = if (hasCartItems) Color.White else InkSecondary
                     )
                     Spacer(Modifier.width(10.dp))
                     if (hasCartItems) {
                         Column {
                             Text(
-                                text = "$lineItemCount ${if (lineItemCount == 1) "item" else "items"} in bill",
+                                text = "$lineItemCount ${if (lineItemCount == 1) "item" else "items"} in bill" +
+                                    if (cart.exchangeCreditAmount > 0.0) " • Exch -${formatMoney(cart.exchangeCreditAmount, cur)}" else "",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color(0xFF052E16).copy(alpha = 0.8f)
+                                color = Color.White.copy(alpha = 0.9f)
                             )
                             Text(
                                 text = formatMoney(grandTotal, cur),
@@ -531,12 +540,12 @@ fun PosScreen(
                                     fontFeatureSettings = "tnum",
                                     fontWeight = FontWeight.ExtraBold
                                 ),
-                                color = Color(0xFF052E16)
+                                color = Color.White
                             )
                         }
                     } else {
                         Text(
-                            text = "Tap any item to start a bill",
+                            text = "Tap any item or scan barcode to start",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                             color = InkSecondary,
                             maxLines = 1,
@@ -547,12 +556,12 @@ fun PosScreen(
                 if (hasCartItems) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color(0xFF052E16)
+                        color = Color.White
                     ) {
                         Text(
                             text = "${strings.checkout} →",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = ActionGreen,
+                            color = com.example.ui.theme.ActionGreenDark,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             maxLines = 1
                         )
@@ -567,7 +576,10 @@ fun PosScreen(
         UnifiedBillingSheet(
             nextBillNumber = nextBillNumber,
             currency = cur,
-            shopTaxRate = shop.taxRate,
+            shopTaxRate = effectiveTaxRate,
+            defaultPaymentMethod = PaymentMethod.safeValueOf(shop.defaultPaymentMethod),
+            canApplyDiscount = permissions.canApplyDiscount,
+            isCheckingOut = isCheckingOut,
             cart = cart,
             customers = customers,
             heldBillCount = heldBills.size,
@@ -579,6 +591,7 @@ fun PosScreen(
             onClearCart = onClearCart,
             onSetCustomer = onSetCustomer,
             onSetBillDiscount = onSetBillDiscount,
+            onSetBillDiscountWithMode = onSetBillDiscountWithMode,
             onUpdateLineQty = onUpdateLineQty,
             onEditLine = { idx -> editingLineIndex = idx },
             onCompleteSale = { method, cash, card, bank, notes ->
@@ -965,6 +978,9 @@ private fun UnifiedBillingSheet(
     nextBillNumber: Int,
     currency: String,
     shopTaxRate: Double,
+    defaultPaymentMethod: PaymentMethod = PaymentMethod.CASH,
+    canApplyDiscount: Boolean = true,
+    isCheckingOut: Boolean = false,
     cart: CartState,
     customers: List<Customer>,
     heldBillCount: Int,
@@ -973,6 +989,7 @@ private fun UnifiedBillingSheet(
     onClearCart: () -> Unit,
     onSetCustomer: (Customer?) -> Unit,
     onSetBillDiscount: (Double) -> Unit,
+    onSetBillDiscountWithMode: (Double, Boolean) -> Unit = { v, _ -> onSetBillDiscount(v) },
     onUpdateLineQty: (Int, Double) -> Unit,
     onEditLine: (Int) -> Unit,
     onCompleteSale: (PaymentMethod, Double, Double, Double, String) -> Unit
@@ -980,7 +997,7 @@ private fun UnifiedBillingSheet(
     val strings = LocalAppStrings.current
     val total = cart.grandTotal(shopTaxRate)
     fun fmtInput(v: Double): String = if (v <= 0.0) "" else if (v % 1.0 == 0.0) v.toLong().toString() else "%.2f".format(v)
-    var method by remember { mutableStateOf(PaymentMethod.CASH) }
+    var method by remember(defaultPaymentMethod) { mutableStateOf(defaultPaymentMethod) }
     var cashStr by remember { mutableStateOf(fmtInput(total)) }
     var cardStr by remember { mutableStateOf("") }
     var bankStr by remember { mutableStateOf("") }
@@ -988,8 +1005,9 @@ private fun UnifiedBillingSheet(
     var notes by remember { mutableStateOf("") }
     var showItems by remember { mutableStateOf(cart.items.size <= 3) }
     var showDiscountAndNote by remember { mutableStateOf(cart.billDiscount > 0.0) }
-    var billDiscText by remember(cart.billDiscount) {
-        mutableStateOf(fmtInput(cart.billDiscount))
+    var billDiscIsPercent by remember(cart.billDiscountIsPercent) { mutableStateOf(cart.billDiscountIsPercent) }
+    var billDiscText by remember(cart.billDiscount, cart.billDiscountPercent, cart.billDiscountIsPercent) {
+        mutableStateOf(if (cart.billDiscountIsPercent) fmtInput(cart.billDiscountPercent) else fmtInput(cart.billDiscount))
     }
 
     // Keep exact tender auto-synced when items/discount change unless cashier typed a custom cash amount
@@ -1123,6 +1141,13 @@ private fun UnifiedBillingSheet(
                                     ),
                                     color = StatusSuccess,
                                     maxLines = 1
+                                )
+                            }
+                            if (cart.exchangeCreditAmount > 0.0) {
+                                Text(
+                                    text = "Exchange ${cart.exchangeRefInvoiceId} • Credit -${formatMoney(cart.exchangeCreditAmount, currency)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = StatusSuccess
                                 )
                             }
                         }
@@ -1386,17 +1411,48 @@ private fun UnifiedBillingSheet(
                     }
                     AnimatedVisibility(visible = showDiscountAndNote) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = billDiscText,
-                                onValueChange = {
-                                    billDiscText = it
-                                    onSetBillDiscount(it.toDoubleOrNull() ?: 0.0)
-                                },
-                                label = { Text("${strings.billDiscount} ($currency)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (canApplyDiscount) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    CleanPillChip(
+                                        label = "$currency Fixed",
+                                        selected = !billDiscIsPercent,
+                                        onClick = {
+                                            billDiscIsPercent = false
+                                            onSetBillDiscountWithMode(billDiscText.toDoubleOrNull() ?: 0.0, false)
+                                        }
+                                    )
+                                    CleanPillChip(
+                                        label = "% Percent",
+                                        selected = billDiscIsPercent,
+                                        onClick = {
+                                            billDiscIsPercent = true
+                                            onSetBillDiscountWithMode(billDiscText.toDoubleOrNull() ?: 0.0, true)
+                                        }
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = billDiscText,
+                                    onValueChange = {
+                                        billDiscText = it
+                                        onSetBillDiscountWithMode(it.toDoubleOrNull() ?: 0.0, billDiscIsPercent)
+                                    },
+                                    label = {
+                                        Text(
+                                            if (billDiscIsPercent) "${strings.billDiscount} (%)"
+                                            else "${strings.billDiscount} ($currency)"
+                                        )
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Text(
+                                    "Your role does not allow bill discounts.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StatusWarning
+                                )
+                            }
                             OutlinedTextField(
                                 value = notes,
                                 onValueChange = { notes = it },
@@ -1413,11 +1469,11 @@ private fun UnifiedBillingSheet(
                 // Sticky Primary Complete Sale Button
                 Button(
                     onClick = { onCompleteSale(method, cash, card, bank, notes) },
-                    enabled = !needsCustomer,
+                    enabled = !needsCustomer && !isCheckingOut,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ActionGreen,
-                        contentColor = Color(0xFF052E16)
+                        contentColor = Color.White
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1426,6 +1482,7 @@ private fun UnifiedBillingSheet(
                 ) {
                     Text(
                         text = when {
+                            isCheckingOut -> "Processing..."
                             needsCustomer -> "Select a customer for credit"
                             change > 0.01 -> "${strings.completeSale} • Change ${formatMoney(change, currency)}"
                             else -> "${strings.completeSale} • ${formatMoney(total, currency)}"

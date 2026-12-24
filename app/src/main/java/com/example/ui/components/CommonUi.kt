@@ -44,14 +44,20 @@ private val qtyFmt = object : ThreadLocal<DecimalFormat>() {
     override fun initialValue(): DecimalFormat = DecimalFormat("#,##0.###")
 }
 private val shortDateFmt = object : ThreadLocal<SimpleDateFormat>() {
-    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("Asia/Colombo")
+    }
 }
 private val dateTimeFmt = object : ThreadLocal<SimpleDateFormat>() {
-    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM dd, HH:mm", Locale.US)
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("Asia/Colombo")
+    }
 }
 
-fun formatMoney(amount: Double, currency: String): String = "$currency ${moneyFmt.get()!!.format(amount)}"
-fun formatPlainMoney(amount: Double): String = plainMoneyFmt.get()!!.format(amount)
+fun formatMoney(amount: Double, currency: String): String =
+    "$currency ${moneyFmt.get()!!.format(com.example.util.MoneyUtils.roundMoney(amount))}"
+fun formatPlainMoney(amount: Double): String =
+    plainMoneyFmt.get()!!.format(com.example.util.MoneyUtils.roundMoney(amount))
 fun formatQty(qty: Double): String = qtyFmt.get()!!.format(UnitUtils.roundQty(qty))
 fun formatShortDate(millis: Long?): String =
     if (millis == null || millis <= 0L) "-" else shortDateFmt.get()!!.format(Date(millis))

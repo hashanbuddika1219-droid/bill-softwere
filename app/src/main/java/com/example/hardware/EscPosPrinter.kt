@@ -41,15 +41,40 @@ data class PairedPrinterDevice(
     val address: String
 )
 
+sealed class PrinterConnectionState {
+    data object Disconnected : PrinterConnectionState()
+    data class Connecting(val label: String) : PrinterConnectionState()
+    data class Connected(val label: String, val type: PrinterType, val address: String, val verifiedAtMillis: Long) : PrinterConnectionState()
+    data class Error(val message: String) : PrinterConnectionState()
+}
+
 object EscPosPrinter {
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    private val BLE_COMMON_SERVICE_UUIDS = listOf(
+        UUID.fromString("000018F0-0000-1000-8000-00805F9B34FB"),
+        UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"), // Nordic UART
+        UUID.fromString("0000FFE0-0000-1000-8000-00805F9B34FB"),
+        UUID.fromString("E7810A71-73AE-499D-8C15-FAA9AEF0C3F2"),
+        UUID.fromString("49535343-FE7D-4AE5-8FA9-9FAFD205E455")
+    )
     private const val ACTION_USB_PERMISSION = "com.aistudio.smartshoppos.USB_PERMISSION"
 
+    private val _connectionState = kotlinx.coroutines.flow.MutableStateFlow<PrinterConnectionState>(PrinterConnectionState.Disconnected)
+    val connectionState: kotlinx.coroutines.flow.StateFlow<PrinterConnectionState> = _connectionState
+
+    fun disconnect() {
+        _connectionState.value = PrinterConnectionState.Disconnected
+    }
+
     private val receiptDateFmt = object : ThreadLocal<SimpleDateFormat>() {
-        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Colombo")
+        }
     }
     private val shortDateFmt = object : ThreadLocal<SimpleDateFormat>() {
-        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MM/dd", Locale.US)
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Colombo")
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -111,6 +136,39 @@ object EscPosPrinter {
         return false
     }
 
+    /**
+     * Performs a real hardware connection handshake without printing paper.
+     * Never reports Connected unless the socket, BLE GATT service, or USB endpoint actually succeeded.
+     */
+    suspend fun testConnection(
+        context: Context,
+        printerType: PrinterType,
+        printerName: String,
+        address: String,
+        port: Int
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val label = printerName.ifBlank { address.ifBlank { printerType.name } }
+        _connectionState.value = PrinterConnectionState.Connecting(label)
+        val result: Result<Unit> = when (printerType) {
+            PrinterType.NONE -> Result.failure(IllegalStateException("Select a printer type first."))
+            PrinterType.BLUETOOTH -> sendViaBluetooth(context, address, byteArrayOf())
+            PrinterType.BLE -> sendViaBle(context, address, byteArrayOf())
+            PrinterType.WIFI -> sendViaWifi(address, port, byteArrayOf())
+            PrinterType.USB -> sendViaUsb(context, address, byteArrayOf())
+        }
+        result.fold(
+            onSuccess = {
+                _connectionState.value = PrinterConnectionState.Connected(label, printerType, address, System.currentTimeMillis())
+                Result.success("Connected to $label (${printerType.name})")
+            },
+            onFailure = { err ->
+                val msg = err.localizedMessage ?: "Connection failed"
+                _connectionState.value = PrinterConnectionState.Error(msg)
+                Result.failure(err)
+            }
+        )
+    }
+
     suspend fun sendRawBytes(
         context: Context,
         printerType: PrinterType,
@@ -118,12 +176,24 @@ object EscPosPrinter {
         port: Int,
         payload: ByteArray
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        when (printerType) {
+        val res = when (printerType) {
             PrinterType.NONE -> Result.failure(IllegalStateException("No thermal printer configured. Open More > Thermal Printer."))
             PrinterType.BLUETOOTH -> sendViaBluetooth(context, address, payload)
+            PrinterType.BLE -> sendViaBle(context, address, payload)
             PrinterType.WIFI -> sendViaWifi(address, port, payload)
             PrinterType.USB -> sendViaUsb(context, address, payload)
         }
+        res.onSuccess {
+            _connectionState.value = PrinterConnectionState.Connected(
+                label = address.ifBlank { printerType.name },
+                type = printerType,
+                address = address,
+                verifiedAtMillis = System.currentTimeMillis()
+            )
+        }.onFailure { err ->
+            _connectionState.value = PrinterConnectionState.Error(err.localizedMessage ?: "Print failed")
+        }
+        res
     }
 
     @SuppressLint("MissingPermission")
@@ -143,15 +213,17 @@ object EscPosPrinter {
             socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
             try { adapter.cancelDiscovery() } catch (_: Exception) {}
             socket.connect()
-            val out = socket.outputStream
-            var offset = 0
-            while (offset < payload.size) {
-                val len = minOf(1024, payload.size - offset)
-                out.write(payload, offset, len)
-                out.flush()
-                offset += len
+            if (payload.isNotEmpty()) {
+                val out = socket.outputStream
+                var offset = 0
+                while (offset < payload.size) {
+                    val len = minOf(1024, payload.size - offset)
+                    out.write(payload, offset, len)
+                    out.flush()
+                    offset += len
+                }
+                Thread.sleep(120)
             }
-            Thread.sleep(120)
             Result.success(Unit)
         } catch (e: SecurityException) {
             Result.failure(IllegalStateException("Bluetooth permission denied."))
@@ -160,6 +232,143 @@ object EscPosPrinter {
         } finally {
             try { socket?.close() } catch (_: Exception) {}
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun sendViaBle(context: Context, macAddress: String, payload: ByteArray): Result<Unit> {
+        if (macAddress.isBlank()) {
+            return Result.failure(IllegalStateException("No BLE printer selected."))
+        }
+        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = manager?.adapter
+            ?: return Result.failure(IllegalStateException("Bluetooth hardware not available."))
+        if (!adapter.isEnabled) {
+            return Result.failure(IllegalStateException("Bluetooth is turned off."))
+        }
+        val device = try {
+            adapter.getRemoteDevice(macAddress.trim())
+        } catch (e: Exception) {
+            return Result.failure(IllegalStateException("Invalid BLE MAC address: $macAddress"))
+        }
+
+        val readyLatch = java.util.concurrent.CountDownLatch(1)
+        val writeLatch = java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch?>(null)
+        val errorRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val charRef = java.util.concurrent.atomic.AtomicReference<android.bluetooth.BluetoothGattCharacteristic?>(null)
+        val mtuRef = java.util.concurrent.atomic.AtomicInteger(20)
+        var gatt: android.bluetooth.BluetoothGatt? = null
+
+        val callback = object : android.bluetooth.BluetoothGattCallback() {
+            override fun onConnectionStateChange(g: android.bluetooth.BluetoothGatt, status: Int, newState: Int) {
+                if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED && status == android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                    try {
+                        g.discoverServices()
+                    } catch (e: Exception) {
+                        errorRef.set("BLE service discovery failed: ${e.message}")
+                        readyLatch.countDown()
+                    }
+                } else if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
+                    if (readyLatch.count > 0) {
+                        errorRef.set("BLE printer disconnected (status $status)")
+                        readyLatch.countDown()
+                    }
+                    writeLatch.get()?.countDown()
+                }
+            }
+
+            override fun onServicesDiscovered(g: android.bluetooth.BluetoothGatt, status: Int) {
+                if (status != android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                    errorRef.set("BLE discovery failed (status $status)")
+                    readyLatch.countDown()
+                    return
+                }
+                val writable = findWritableCharacteristic(g)
+                if (writable == null) {
+                    errorRef.set("No writable ESC/POS characteristic found on this BLE device.")
+                } else {
+                    charRef.set(writable)
+                    try { g.requestMtu(247) } catch (_: Exception) {}
+                }
+                readyLatch.countDown()
+            }
+
+            override fun onMtuChanged(g: android.bluetooth.BluetoothGatt, mtu: Int, status: Int) {
+                if (status == android.bluetooth.BluetoothGatt.GATT_SUCCESS && mtu > 23) {
+                    mtuRef.set((mtu - 3).coerceIn(20, 244))
+                }
+            }
+
+            override fun onCharacteristicWrite(
+                g: android.bluetooth.BluetoothGatt,
+                characteristic: android.bluetooth.BluetoothGattCharacteristic,
+                status: Int
+            ) {
+                if (status != android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                    errorRef.set("BLE write error (status $status)")
+                }
+                writeLatch.get()?.countDown()
+            }
+        }
+
+        return try {
+            gatt = device.connectGatt(context, false, callback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
+            if (!readyLatch.await(8, java.util.concurrent.TimeUnit.SECONDS)) {
+                return Result.failure(IllegalStateException("BLE connection timed out."))
+            }
+            errorRef.get()?.let { return Result.failure(IllegalStateException(it)) }
+            val characteristic = charRef.get()
+                ?: return Result.failure(IllegalStateException("BLE printer characteristic unavailable."))
+            if (payload.isEmpty()) {
+                return Result.success(Unit)
+            }
+            val chunkSize = mtuRef.get().coerceIn(20, 244)
+            var offset = 0
+            while (offset < payload.size) {
+                val len = minOf(chunkSize, payload.size - offset)
+                val chunk = payload.copyOfRange(offset, offset + len)
+                val latch = java.util.concurrent.CountDownLatch(1)
+                writeLatch.set(latch)
+                val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val wType = if ((characteristic.properties and android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+                        android.bluetooth.BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    } else {
+                        android.bluetooth.BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    }
+                    gatt.writeCharacteristic(characteristic, chunk, wType) == android.bluetooth.BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    characteristic.value = chunk
+                    @Suppress("DEPRECATION")
+                    gatt.writeCharacteristic(characteristic)
+                }
+                if (!started) {
+                    return Result.failure(IllegalStateException("BLE write failed to start."))
+                }
+                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                errorRef.get()?.let { return Result.failure(IllegalStateException(it)) }
+                offset += len
+            }
+            Result.success(Unit)
+        } catch (e: SecurityException) {
+            Result.failure(IllegalStateException("Bluetooth permission denied."))
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("BLE print failed: ${e.message ?: "Error"}"))
+        } finally {
+            try { gatt?.disconnect() } catch (_: Exception) {}
+            try { gatt?.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun findWritableCharacteristic(gatt: android.bluetooth.BluetoothGatt): android.bluetooth.BluetoothGattCharacteristic? {
+        fun isWritable(c: android.bluetooth.BluetoothGattCharacteristic): Boolean =
+            (c.properties and android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 ||
+                (c.properties and android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+
+        for (svcUuid in BLE_COMMON_SERVICE_UUIDS) {
+            val svc = gatt.getService(svcUuid) ?: continue
+            svc.characteristics.firstOrNull(::isWritable)?.let { return it }
+        }
+        return gatt.services.asSequence().flatMap { it.characteristics.asSequence() }.firstOrNull(::isWritable)
     }
 
     private fun sendViaWifi(ipAddress: String, port: Int, payload: ByteArray): Result<Unit> {
@@ -171,10 +380,12 @@ object EscPosPrinter {
         return try {
             socket.connect(InetSocketAddress(host, port.coerceIn(1, 65535)), 4000)
             socket.soTimeout = 5000
-            val out = socket.getOutputStream()
-            out.write(payload)
-            out.flush()
-            Thread.sleep(80)
+            if (payload.isNotEmpty()) {
+                val out = socket.getOutputStream()
+                out.write(payload)
+                out.flush()
+                Thread.sleep(80)
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(IllegalStateException("Wi-Fi print failed ($host:$port): ${e.message ?: "Connection refused"}"))
@@ -215,15 +426,17 @@ object EscPosPrinter {
             if (!connection.claimInterface(intf, true)) {
                 return Result.failure(IllegalStateException("Could not claim USB printer interface."))
             }
-            var offset = 0
-            while (offset < payload.size) {
-                val len = minOf(4096, payload.size - offset)
-                val chunk = payload.copyOfRange(offset, offset + len)
-                val sent = connection.bulkTransfer(outEndpoint, chunk, chunk.size, 4000)
-                if (sent < 0) {
-                    return Result.failure(IllegalStateException("USB transfer failed."))
+            if (payload.isNotEmpty()) {
+                var offset = 0
+                while (offset < payload.size) {
+                    val len = minOf(4096, payload.size - offset)
+                    val chunk = payload.copyOfRange(offset, offset + len)
+                    val sent = connection.bulkTransfer(outEndpoint, chunk, chunk.size, 4000)
+                    if (sent < 0) {
+                        return Result.failure(IllegalStateException("USB transfer failed."))
+                    }
+                    offset += len
                 }
-                offset += len
             }
             Result.success(Unit)
         } finally {
@@ -239,7 +452,7 @@ object EscPosPrinter {
         val bmp = renderLinesToBitmap(
             paperWidthMm = shop.paperWidthMm.toInt(),
             lines = listOf(
-                ReceiptLine(shop.name.ifBlank { "ZELVO" }, bold = true, center = true, scale = 1.25f),
+                ReceiptLine(shop.name.ifBlank { "LankaPOS" }, bold = true, center = true, scale = 1.25f),
                 ReceiptLine(shop.address, center = true),
                 ReceiptLine(shop.phone, center = true),
                 ReceiptLine("--------------------------------", center = true),
@@ -267,12 +480,14 @@ object EscPosPrinter {
         val cur = shop.currency
         val dateStr = receiptDateFmt.get()!!.format(invoice.createdAt?.toDate() ?: Date())
         val lines = mutableListOf<ReceiptLine>()
-        lines.add(ReceiptLine(shop.name.ifBlank { "ZELVO" }, bold = true, center = true, scale = 1.3f))
+        lines.add(ReceiptLine(shop.name.ifBlank { "LankaPOS" }, bold = true, center = true, scale = 1.3f))
         if (shop.receiptHeader.isNotBlank() && shop.receiptHeader != shop.name) {
             lines.add(ReceiptLine(shop.receiptHeader, center = true))
         }
         if (shop.address.isNotBlank()) lines.add(ReceiptLine(shop.address, center = true))
         if (shop.phone.isNotBlank()) lines.add(ReceiptLine("Tel: ${shop.phone}", center = true))
+        if (shop.brn.isNotBlank()) lines.add(ReceiptLine("BRN: ${shop.brn}", center = true, scale = 0.88f))
+        if (shop.tin.isNotBlank()) lines.add(ReceiptLine("TIN: ${shop.tin}", center = true, scale = 0.88f))
         lines.add(ReceiptLine("================================", center = true))
         lines.add(ReceiptLine("Invoice: ${invoice.invoiceNumber}", bold = true))
         lines.add(ReceiptLine("Date: $dateStr"))
@@ -305,10 +520,16 @@ object EscPosPrinter {
             lines.add(ReceiptLine(left = "Tax", right = "$cur ${formatPlainMoney(invoice.taxAmount)}"))
         }
         lines.add(ReceiptLine(left = "TOTAL", right = "$cur ${formatPlainMoney(invoice.grandTotal)}", bold = true, scale = 1.2f))
-        val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
-            .takeIf { it > 0.0 } ?: invoice.paidAmount
-        val paidLabel = if (invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0) "Cash Given" else "Paid (${invoice.paymentMethod})"
-        lines.add(ReceiptLine(left = paidLabel, right = "$cur ${formatPlainMoney(totalGiven)}"))
+        if (invoice.paymentMethod == "SPLIT") {
+            if (invoice.cashPaid > 0.0) lines.add(ReceiptLine(left = "Cash Paid", right = "$cur ${formatPlainMoney(invoice.cashPaid)}"))
+            if (invoice.cardPaid > 0.0) lines.add(ReceiptLine(left = "Card Paid", right = "$cur ${formatPlainMoney(invoice.cardPaid)}"))
+            if (invoice.bankPaid > 0.0) lines.add(ReceiptLine(left = "Bank Paid", right = "$cur ${formatPlainMoney(invoice.bankPaid)}"))
+        } else {
+            val totalGiven = (invoice.cashPaid + invoice.cardPaid + invoice.bankPaid)
+                .takeIf { it > 0.0 } ?: invoice.paidAmount
+            val paidLabel = if (invoice.paymentMethod == "CASH" && invoice.changeAmount > 0.0) "Cash Given" else "Paid (${invoice.paymentMethod})"
+            lines.add(ReceiptLine(left = paidLabel, right = "$cur ${formatPlainMoney(totalGiven)}"))
+        }
         if (invoice.changeAmount > 0.0) {
             lines.add(ReceiptLine(left = "Change", right = "$cur ${formatPlainMoney(invoice.changeAmount)}", bold = true))
         }

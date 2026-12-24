@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,6 +107,71 @@ fun PrinterSetupScreen(
     var usbDevices by remember { mutableStateOf<List<PairedPrinterDevice>>(emptyList()) }
     var usbStatus by remember { mutableStateOf("") }
     var logoBitmap by remember(shop.id) { mutableStateOf<Bitmap?>(LocalMediaHelper.loadShopLogoBitmap(context, shop.id)) }
+    val connectionState by EscPosPrinter.connectionState.collectAsState()
+    var discoveredDevices by remember { mutableStateOf<List<PairedPrinterDevice>>(emptyList()) }
+    var isScanningBt by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.DisposableEffect(context) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            @android.annotation.SuppressLint("MissingPermission")
+            override fun onReceive(ctx: android.content.Context?, intent: android.content.Intent?) {
+                when (intent?.action) {
+                    android.bluetooth.BluetoothDevice.ACTION_FOUND -> {
+                        val dev: android.bluetooth.BluetoothDevice? =
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE, android.bluetooth.BluetoothDevice::class.java)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                            }
+                        if (dev != null && !dev.address.isNullOrBlank()) {
+                            val item = PairedPrinterDevice(dev.name ?: "Bluetooth Printer", dev.address)
+                            if (discoveredDevices.none { it.address == item.address }) {
+                                discoveredDevices = discoveredDevices + item
+                            }
+                        }
+                    }
+                    android.bluetooth.BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                        isScanningBt = false
+                    }
+                }
+            }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction(android.bluetooth.BluetoothDevice.ACTION_FOUND)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+        }
+        try {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        } catch (_: Exception) {}
+        onDispose {
+            try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    fun startActiveBtDiscovery() {
+        try {
+            val mgr = context.getSystemService(android.content.Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager
+            val adapter = mgr?.adapter
+            if (adapter == null || !adapter.isEnabled) {
+                btStatus = "Turn on Bluetooth to discover nearby printers."
+                return
+            }
+            discoveredDevices = emptyList()
+            if (adapter.isDiscovering) adapter.cancelDiscovery()
+            if (adapter.startDiscovery()) {
+                isScanningBt = true
+                btStatus = "Scanning nearby Bluetooth printers..."
+            } else {
+                btStatus = "Could not start Bluetooth scan. Check Bluetooth & permissions."
+            }
+        } catch (e: SecurityException) {
+            btStatus = "Bluetooth Scan permission required."
+        } catch (e: Exception) {
+            btStatus = e.localizedMessage ?: "Scan failed"
+        }
+    }
 
     val logoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -168,27 +234,76 @@ fun PrinterSetupScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                val (statusLabel, statusColor, statusBg) = when (val st = connectionState) {
+                    is com.example.hardware.PrinterConnectionState.Connected -> Triple(
+                        "Connected: ${st.label} (${st.type.name})",
+                        com.example.ui.theme.StatusSuccess,
+                        com.example.ui.theme.StatusSuccessBg
+                    )
+                    is com.example.hardware.PrinterConnectionState.Connecting -> Triple(
+                        "Connecting to ${st.label}...",
+                        com.example.ui.theme.StatusWarning,
+                        com.example.ui.theme.StatusWarningBg
+                    )
+                    is com.example.hardware.PrinterConnectionState.Error -> Triple(
+                        "Not connected: ${st.message}",
+                        StatusDanger,
+                        com.example.ui.theme.StatusDangerBg
+                    )
+                    com.example.hardware.PrinterConnectionState.Disconnected -> Triple(
+                        "Not connected (run Test Connection to verify)",
+                        InkSecondary,
+                        MaterialTheme.colorScheme.surfaceVariant
+                    )
+                }
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = statusBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(statusLabel, color = statusColor, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        if (connectionState is com.example.hardware.PrinterConnectionState.Connected) {
+                            androidx.compose.material3.TextButton(onClick = { EscPosPrinter.disconnect() }) {
+                                Text("Disconnect", color = StatusDanger)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 CleanCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Connection Type", style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
                                 selected = type == PrinterType.BLUETOOTH,
                                 onClick = { type = PrinterType.BLUETOOTH },
-                                leadingIcon = { Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text("BT") }
+                            )
+                            FilterChip(
+                                selected = type == PrinterType.BLE,
+                                onClick = { type = PrinterType.BLE },
+                                leadingIcon = { Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("BLE") }
                             )
                             FilterChip(
                                 selected = type == PrinterType.WIFI,
                                 onClick = { type = PrinterType.WIFI },
-                                leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text("Wi-Fi") }
                             )
                             FilterChip(
                                 selected = type == PrinterType.USB,
                                 onClick = { type = PrinterType.USB },
-                                leadingIcon = { Icon(Icons.Default.Usb, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text(strings.usbPrinter) },
+                                leadingIcon = { Icon(Icons.Default.Usb, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("USB") },
                                 modifier = Modifier.testTag("printer_type_usb_chip")
                             )
                         }
@@ -209,19 +324,46 @@ fun PrinterSetupScreen(
                 }
             }
 
-            if (type == PrinterType.BLUETOOTH) {
+            if (type == PrinterType.BLUETOOTH || type == PrinterType.BLE) {
                 item {
                     CleanCard {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Bluetooth ESC/POS Printer", style = MaterialTheme.typography.titleMedium)
-                            Text("Uses RFCOMM SPP + raster GS v 0 mode so Sinhala & English receipts print cleanly on all 58mm/80mm printers.", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
-                            OutlinedButton(onClick = { requestBtAndLoad() }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Default.Bluetooth, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.discoverBluetooth)
+                            Text(
+                                if (type == PrinterType.BLE) "Bluetooth Low Energy (BLE) Printer" else "Bluetooth Classic ESC/POS Printer",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                if (type == PrinterType.BLE) {
+                                    "Connects via GATT writable characteristic (Nordic UART / ESC-POS BLE)."
+                                } else {
+                                    "Uses RFCOMM SPP + raster GS v 0 mode so Sinhala & English receipts print cleanly on all 58mm/80mm printers."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkSecondary
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { requestBtAndLoad() }, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Paired")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            requestBtAndLoad()
+                                        } else {
+                                            startActiveBtDiscovery()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (isScanningBt) "Scanning..." else "Scan Nearby")
+                                }
                             }
                             if (btStatus.isNotBlank()) Text(btStatus, style = MaterialTheme.typography.labelMedium, color = BrandTeal)
-                            pairedDevices.forEach { d ->
+                            (pairedDevices + discoveredDevices).distinctBy { it.address }.forEach { d ->
                                 CleanCard(onClick = {
                                     printerName = d.name
                                     address = d.address
@@ -366,16 +508,24 @@ fun PrinterSetupScreen(
             item {
                 Button(
                     onClick = {
+                        val portInt = (portStr.toIntOrNull() ?: 9100).coerceIn(1, 65535)
                         onSavePrinterSettings(
                             mapOf(
                                 "printerType" to type.name,
                                 "printerName" to printerName.trim(),
                                 "printerAddress" to address.trim(),
-                                "printerPort" to (portStr.toLongOrNull() ?: 9100L).coerceIn(1L, 65535L),
+                                "printerPort" to portInt.toLong(),
                                 "paperWidthMm" to paperWidth.toLong(),
                                 "autoPrint" to autoPrint
                             )
                         )
+                        if (type != PrinterType.NONE && address.isNotBlank()) {
+                            scope.launch {
+                                EscPosPrinter.testConnection(context, type, printerName, address.trim(), portInt)
+                                    .onSuccess { onNotify(it) }
+                                    .onFailure { onNotify("Saved, but NOT connected: ${it.localizedMessage}") }
+                            }
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
@@ -383,6 +533,19 @@ fun PrinterSetupScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val portInt = (portStr.toIntOrNull() ?: 9100).coerceIn(1, 65535)
+                                EscPosPrinter.testConnection(context, type, printerName, address.trim(), portInt)
+                                    .onSuccess { onNotify(it) }
+                                    .onFailure { onNotify(it.localizedMessage ?: "Connection failed") }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Test Connect")
+                    }
                     OutlinedButton(
                         onClick = {
                             scope.launch {
@@ -400,26 +563,27 @@ fun PrinterSetupScreen(
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.Print, contentDescription = null)
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(strings.testPrint)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                EscPosPrinter.sendRawBytes(
-                                    context, type, address.trim(), portStr.toIntOrNull() ?: 9100,
-                                    EscPosPrinter.buildCashDrawerKick()
-                                ).onSuccess { onNotify("Cash drawer signal sent") }
-                                    .onFailure { onNotify(it.localizedMessage ?: "Drawer kick failed") }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PointOfSale, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Drawer")
-                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            EscPosPrinter.sendRawBytes(
+                                context, type, address.trim(), portStr.toIntOrNull() ?: 9100,
+                                EscPosPrinter.buildCashDrawerKick()
+                            ).onSuccess { onNotify("Cash drawer signal sent") }
+                                .onFailure { onNotify(it.localizedMessage ?: "Drawer kick failed") }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.PointOfSale, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.kickDrawer)
                 }
             }
         }
@@ -445,6 +609,11 @@ fun ShopSettingsScreen(
     metrics: DashboardMetrics = DashboardMetrics(),
     dailySummaryEnabled: Boolean = false,
     onToggleDailySummary: (Boolean) -> Unit = {},
+    darkModeEnabled: Boolean = false,
+    onToggleDarkMode: (Boolean) -> Unit = {},
+    lockEnabled: Boolean = false,
+    onToggleLockEnabled: (Boolean) -> Unit = {},
+    onSetOwnerPin: (String) -> Boolean = { false },
     onRestoreBackup: (BackupRestoreData) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
@@ -453,12 +622,19 @@ fun ShopSettingsScreen(
     var name by remember(shop.name) { mutableStateOf(shop.name) }
     var address by remember(shop.address) { mutableStateOf(shop.address) }
     var phone by remember(shop.phone) { mutableStateOf(shop.phone) }
+    var brn by remember(shop.brn) { mutableStateOf(shop.brn) }
+    var tin by remember(shop.tin) { mutableStateOf(shop.tin) }
     var currency by remember(shop.currency) { mutableStateOf(shop.currency) }
+    var taxEnabled by remember(shop.taxEnabled) { mutableStateOf(shop.taxEnabled) }
     var taxRate by remember(shop.taxRate) { mutableStateOf(shop.taxRate.toString()) }
+    var timeZone by remember(shop.timeZone) { mutableStateOf(shop.timeZone.ifBlank { "Asia/Colombo" }) }
+    var invoicePrefix by remember(shop.invoicePrefix) { mutableStateOf(shop.invoicePrefix.ifBlank { "INV" }) }
+    var defaultPayMethod by remember(shop.defaultPaymentMethod) { mutableStateOf(com.example.data.PaymentMethod.safeValueOf(shop.defaultPaymentMethod)) }
     var header by remember(shop.receiptHeader) { mutableStateOf(shop.receiptHeader) }
     var footer by remember(shop.receiptFooter) {
         mutableStateOf(shop.receiptFooter.ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER })
     }
+    var newPin by remember { mutableStateOf("") }
     var logoBitmap by remember(shop.id) { mutableStateOf<Bitmap?>(LocalMediaHelper.loadShopLogoBitmap(context, shop.id)) }
 
     val settingsLogoPicker = rememberLauncherForActivityResult(
@@ -570,8 +746,45 @@ fun ShopSettingsScreen(
                         OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(strings.address) }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phone) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = brn, onValueChange = { brn = it }, label = { Text("BRN (Reg No)") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN / Tax ID") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase().take(6) }, label = { Text(strings.currency) }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = taxRate, onValueChange = { taxRate = it }, label = { Text("${strings.tax} %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = invoicePrefix, onValueChange = { invoicePrefix = it.uppercase().take(8) }, label = { Text("Invoice Prefix") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        OutlinedTextField(value = timeZone, onValueChange = { timeZone = it }, label = { Text("Time Zone (default Asia/Colombo)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("${strings.enableTax} (Off by default)", modifier = Modifier.weight(1f))
+                            Switch(checked = taxEnabled, onCheckedChange = { taxEnabled = it })
+                        }
+                        if (taxEnabled) {
+                            OutlinedTextField(
+                                value = taxRate,
+                                onValueChange = { taxRate = it },
+                                label = { Text("${strings.tax} %") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Text("Default Payment Method", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                com.example.data.PaymentMethod.CASH,
+                                com.example.data.PaymentMethod.CARD,
+                                com.example.data.PaymentMethod.BANK_TRANSFER
+                            ).forEach { pm ->
+                                FilterChip(
+                                    selected = defaultPayMethod == pm,
+                                    onClick = { defaultPayMethod = pm },
+                                    label = { Text(pm.name.replace('_', ' ')) }
+                                )
+                            }
                         }
                         OutlinedTextField(value = header, onValueChange = { header = it }, label = { Text("Receipt Header / Tagline") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(
@@ -585,17 +798,22 @@ fun ShopSettingsScreen(
                             FilterChip(
                                 selected = footer.trim() == LocalMediaHelper.DEFAULT_RECEIPT_FOOTER,
                                 onClick = { footer = LocalMediaHelper.DEFAULT_RECEIPT_FOOTER },
-                                label = { Text("EN + සිංහල") }
+                                label = { Text("EN+SI") }
                             )
                             FilterChip(
                                 selected = footer.trim() == "Thank you! Come again.",
                                 onClick = { footer = "Thank you! Come again." },
-                                label = { Text("English") }
+                                label = { Text("EN") }
                             )
                             FilterChip(
                                 selected = footer.trim() == "ස්තූතියි! නැවත එන්න!",
                                 onClick = { footer = "ස්තූතියි! නැවත එන්න!" },
-                                label = { Text("සිංහල") }
+                                label = { Text("සිං") }
+                            )
+                            FilterChip(
+                                selected = footer.trim() == "நன்றி! மீண்டும் வருக!",
+                                onClick = { footer = "நன்றி! மீண்டும் வருக!" },
+                                label = { Text("தமி") }
                             )
                         }
 
@@ -606,7 +824,10 @@ fun ShopSettingsScreen(
                                 name = name.trim().ifBlank { shop.name },
                                 address = address.trim(),
                                 phone = phone.trim(),
+                                brn = brn.trim(),
+                                tin = tin.trim(),
                                 currency = currency.trim().ifBlank { "LKR" },
+                                taxEnabled = taxEnabled,
                                 receiptHeader = header.trim(),
                                 receiptFooter = footer.trim()
                             ),
@@ -620,8 +841,15 @@ fun ShopSettingsScreen(
                                         "name" to name.trim().ifBlank { shop.name },
                                         "address" to address.trim(),
                                         "phone" to phone.trim(),
+                                        "brn" to brn.trim(),
+                                        "tin" to tin.trim(),
                                         "currency" to currency.trim().ifBlank { "LKR" },
+                                        "taxEnabled" to taxEnabled,
                                         "taxRate" to (taxRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+                                        "timeZone" to timeZone.trim().ifBlank { "Asia/Colombo" },
+                                        "dateFormat" to "dd/MM/yyyy",
+                                        "invoicePrefix" to invoicePrefix.trim().ifBlank { "INV" },
+                                        "defaultPaymentMethod" to defaultPayMethod.name,
                                         "receiptHeader" to header.trim(),
                                         "receiptFooter" to footer.trim().ifBlank { LocalMediaHelper.DEFAULT_RECEIPT_FOOTER }
                                     )
@@ -629,6 +857,46 @@ fun ShopSettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth().height(50.dp)
                         ) { Text(strings.save) }
+                    }
+                }
+            }
+            item {
+                CleanCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Appearance & Security", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(strings.darkMode, modifier = Modifier.weight(1f))
+                            Switch(checked = darkModeEnabled, onCheckedChange = onToggleDarkMode)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("${strings.lockScreen} (PIN Required)", modifier = Modifier.weight(1f))
+                            Switch(checked = lockEnabled, onCheckedChange = onToggleLockEnabled)
+                        }
+                        OutlinedTextField(
+                            value = newPin,
+                            onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) newPin = it },
+                            label = { Text("Set / Change Owner PIN (4–8 digits)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (onSetOwnerPin(newPin)) newPin = ""
+                            },
+                            enabled = newPin.length in 4..8,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save Encrypted PIN")
+                        }
                     }
                 }
             }

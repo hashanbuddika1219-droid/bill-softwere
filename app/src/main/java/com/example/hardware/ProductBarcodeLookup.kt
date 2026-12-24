@@ -154,7 +154,7 @@ object ProductBarcodeLookup {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
-                setRequestProperty("User-Agent", "ZELVO/2.1 (Android)")
+                setRequestProperty("User-Agent", "LankaPOS/1.0 (Android)")
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode != HttpURLConnection.HTTP_OK) return null

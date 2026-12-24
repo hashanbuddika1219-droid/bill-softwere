@@ -67,6 +67,7 @@ import com.example.data.Shop
 import com.example.data.Supplier
 import com.example.export.ReportExporter
 import com.example.localization.LocalAppStrings
+import com.example.util.MoneyUtils
 import com.example.ui.components.UnitUtils
 import com.example.ui.components.formatMoney
 import com.example.ui.components.formatQty
@@ -86,11 +87,16 @@ private enum class ReportType(
     val icon: ImageVector
 ) {
     SALES("Sales Report", "Show details of sales bills", Icons.Default.ReceiptLong),
+    PROFIT_LOSS("Profit & Loss (P&L)", "Gross profit from real cost minus expenses", Icons.Default.MenuBook),
     TOP_PRODUCTS_CUSTOMERS("Top Products/Customers", "Details of top customers and items by sales", Icons.Default.EmojiEvents),
+    SLOW_MOVING("Slow-Moving & Low Stock", "Items needing reorder or slow turnover", Icons.Default.Inventory2),
+    EXPIRY("Expiry & Near-Expiry", "Expired and expiring-within-30-days items", Icons.Default.Schedule),
     DAY_BOOK("Day Book", "One day: sales, money received, credit and expenses", Icons.Default.MenuBook),
     STOCK_REPORT("Stock Report", "Stock quantities and balances by item", Icons.Default.Inventory2),
     STOCK_VALUE("Stock value", "What the stock you have today is worth", Icons.Default.Warehouse),
     CASH_REGISTER("Cash Register Report", "Display the transactions in/out for registers", Icons.Default.Payments),
+    CASHIER_PERF("Cashier Performance", "Sales, bills and profit grouped by cashier", Icons.Default.EmojiEvents),
+    RETURNS("Returns & Refunds", "Full/partial returns, cancellations & refund totals", Icons.Default.ReceiptLong),
     OVERDUE("Overdue Report", "Balance due report for unpaid bills and customers", Icons.Default.Schedule),
     PAYMENT("Payment Report", "Sales by payment types", Icons.Default.CreditCard),
     TAX("Tax Report", "Tax summary details", Icons.Default.AccountBalance)
@@ -332,13 +338,94 @@ fun ReportsScreen(
         )
     }
 
+    val pnlRows = remember(activeInvs, periodExps, periodPurch, cur) {
+        val grossSales = MoneyUtils.sumCents(activeInvs.map { MoneyUtils.subtract(it.grandTotal, it.returnedTotal).coerceAtLeast(0.0) })
+        val totalTax = MoneyUtils.sumCents(activeInvs.map { it.taxAmount })
+        val netRevenue = MoneyUtils.subtract(grossSales, totalTax).coerceAtLeast(0.0)
+        val totalCogs = MoneyUtils.sumCents(activeInvs.map { inv ->
+            val ratio = if (inv.grandTotal > 0.0) ((inv.grandTotal - inv.returnedTotal) / inv.grandTotal).coerceIn(0.0, 1.0) else 1.0
+            MoneyUtils.roundMoney(inv.totalCost * ratio)
+        })
+        val grossProfit = MoneyUtils.subtract(netRevenue, totalCogs)
+        val totalExp = MoneyUtils.sumCents(periodExps.map { it.amount })
+        val netProfit = MoneyUtils.subtract(grossProfit, totalExp)
+        val totalPurch = MoneyUtils.sumCents(periodPurch.filter { it.status != "RETURNED" }.map { it.totalAmount })
+        val marginPct = if (netRevenue > 0.0) MoneyUtils.roundMoney((grossProfit / netRevenue) * 100.0) else 0.0
+        listOf(
+            "Net Sales (Excl. Tax)" to formatMoney(netRevenue, cur),
+            "Cost of Goods Sold (COGS)" to formatMoney(totalCogs, cur),
+            "Gross Profit" to formatMoney(grossProfit, cur),
+            "Gross Margin" to "$marginPct%",
+            "Operating Expenses" to formatMoney(totalExp, cur),
+            "Net Profit (Gross - Exp)" to formatMoney(netProfit, cur),
+            "Purchases (Stock In)" to formatMoney(totalPurch, cur)
+        )
+    }
+
+    val slowMovingRows = remember(products) {
+        val low = products.filter { it.stockQty <= it.minStock }.sortedBy { it.stockQty }
+        val slow = products.filter { it.stockQty > 0 && it.soldCount <= 2.0 }.sortedBy { it.soldCount }
+        buildList {
+            add("Low / Out of Stock SKUs" to low.size.toString())
+            low.take(20).forEach { p -> add("LOW: ${p.name}" to "${formatQty(p.stockQty)} ${p.unit} (min ${formatQty(p.minStock)})") }
+            add("— Slow-Moving (≤2 sold) —" to slow.size.toString())
+            slow.take(20).forEach { p -> add(p.name to "Stock ${formatQty(p.stockQty)} • Sold ${formatQty(p.soldCount)}") }
+        }
+    }
+
+    val expiryRows = remember(products) {
+        val now = System.currentTimeMillis()
+        val thirtyDays = now + 30L * 86_400_000L
+        val expired = products.filter { it.expiryDateMillis != null && it.expiryDateMillis in 1 until now }
+        val near = products.filter { it.expiryDateMillis != null && it.expiryDateMillis in now..thirtyDays }
+        buildList {
+            add("Expired Items" to expired.size.toString())
+            expired.forEach { p -> add("EXPIRED: ${p.name}" to com.example.ui.components.formatShortDate(p.expiryDateMillis)) }
+            add("— Near Expiry (≤30 days) —" to near.size.toString())
+            near.forEach { p -> add(p.name to com.example.ui.components.formatShortDate(p.expiryDateMillis)) }
+        }
+    }
+
+    val cashierRows = remember(activeInvs, cur) {
+        activeInvs.groupBy { it.cashierName.ifBlank { "Owner" } }
+            .map { (name, list) ->
+                val net = MoneyUtils.sumCents(list.map { MoneyUtils.subtract(it.grandTotal, it.returnedTotal).coerceAtLeast(0.0) })
+                val prof = MoneyUtils.sumCents(list.map { it.profit })
+                Triple(name, list.size, net to prof)
+            }
+            .sortedByDescending { it.third.first }
+            .map { (name, count, np) -> "$name ($count bills)" to "${formatMoney(np.first, cur)} • P: ${formatMoney(np.second, cur)}" }
+            .ifEmpty { listOf("No sales in period" to "—") }
+    }
+
+    val returnsRows = remember(invoices, cutoff, cur) {
+        val retInvs = invoices.filter {
+            (it.createdAt?.toDate()?.time ?: 0L) >= cutoff &&
+                (it.status == InvoiceStatus.RETURNED.name || it.status == InvoiceStatus.PARTIAL_RETURN.name || it.status == InvoiceStatus.CANCELLED.name || it.returnedTotal > 0.0)
+        }
+        val retSum = MoneyUtils.sumCents(retInvs.map { if (it.status == InvoiceStatus.RETURNED.name) it.grandTotal else it.returnedTotal })
+        buildList {
+            add("Returned / Cancelled Bills" to retInvs.size.toString())
+            add("Total Refunded Value" to formatMoney(retSum, cur))
+            retInvs.take(30).forEach { inv ->
+                val valAmt = if (inv.status == InvoiceStatus.RETURNED.name) inv.grandTotal else inv.returnedTotal
+                add("${inv.invoiceNumber} (${inv.status})" to formatMoney(valAmt, cur))
+            }
+        }
+    }
+
     fun rowsFor(type: ReportType): List<Pair<String, String>> = when (type) {
         ReportType.SALES -> salesReportRows
+        ReportType.PROFIT_LOSS -> pnlRows
         ReportType.TOP_PRODUCTS_CUSTOMERS -> topRows
+        ReportType.SLOW_MOVING -> slowMovingRows
+        ReportType.EXPIRY -> expiryRows
         ReportType.DAY_BOOK -> dayBookRows
         ReportType.STOCK_REPORT -> stockReportRows
         ReportType.STOCK_VALUE -> stockValueRows
         ReportType.CASH_REGISTER -> cashRegisterRows
+        ReportType.CASHIER_PERF -> cashierRows
+        ReportType.RETURNS -> returnsRows
         ReportType.OVERDUE -> overdueRows
         ReportType.PAYMENT -> paymentRows
         ReportType.TAX -> taxRows
@@ -347,7 +434,10 @@ fun ReportsScreen(
     val businessReports = remember {
         listOf(
             ReportType.SALES,
+            ReportType.PROFIT_LOSS,
             ReportType.TOP_PRODUCTS_CUSTOMERS,
+            ReportType.SLOW_MOVING,
+            ReportType.EXPIRY,
             ReportType.DAY_BOOK,
             ReportType.STOCK_REPORT,
             ReportType.STOCK_VALUE
@@ -356,6 +446,8 @@ fun ReportsScreen(
     val moneyReports = remember {
         listOf(
             ReportType.CASH_REGISTER,
+            ReportType.CASHIER_PERF,
+            ReportType.RETURNS,
             ReportType.OVERDUE,
             ReportType.PAYMENT,
             ReportType.TAX
